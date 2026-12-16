@@ -1,4 +1,4 @@
-name: Foundation repair candidate
+name: Locked foundation
 on:
   push:
     branches: [foundation/m0, core/m1]
@@ -75,18 +75,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Resolve changed commerce lock without scripts
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Export candidate lock bytes
-        run: |
-          python3 - <<'PY'
-          import base64, hashlib, pathlib
-          data = pathlib.Path('package-lock.json').read_bytes()
-          encoded = base64.b64encode(data).decode('ascii')
-          print(f'LOCKMETA:commerce:{len(data)}:{hashlib.sha256(data).hexdigest()}')
-          for i in range(0, len(encoded), 4000):
-              print(f'LOCKDATA:commerce:{i//4000}:{encoded[i:i+4000]}')
-          PY
+      - run: echo 'e72197f40e5f5ba566d706e484bb268a908dda4f370bebecb5a96e719bea3f9a  package-lock.json' | sha256sum --check
       - name: Ephemeral session secrets
         run: |
           set +x
@@ -96,6 +85,8 @@ jobs:
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
           done
       - run: npm ci --no-audit --no-fund
+      - name: Commerce TypeScript check
+        run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate
       - run: npm run migrate
       - run: npm run build
