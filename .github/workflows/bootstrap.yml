@@ -1,4 +1,4 @@
-name: Locked foundation
+name: Locked foundation and core
 on:
   push:
     branches: [foundation/m0, core/m1]
@@ -39,10 +39,12 @@ jobs:
           curl -fsS http://127.0.0.1:5173/ | grep -q 'Технический каркас'
   commerce:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    # Same immutable image digests as green Revision 2 CI 49892360183.
+    # Official mirrors avoid Docker Hub authentication/rate-limit failures.
     services:
       postgres:
-        image: postgres:17.12
+        image: public.ecr.aws/docker/library/postgres@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_USER: floway
           POSTGRES_PASSWORD: floway_ci_disposable
@@ -54,16 +56,31 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      redis:
+        image: public.ecr.aws/docker/library/redis@sha256:3055dc25265b0c19ec90a1756dad4e0faff6f79e2557a6ac3d1274e39ee906f6
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: apps/commerce
     env:
+      REDIS_URL: redis://127.0.0.1:6379
       DATABASE_URL: postgresql://floway:floway_ci_disposable@127.0.0.1:5432/floway
       STORE_CORS: http://localhost:5173
       ADMIN_CORS: http://localhost:9000
       AUTH_CORS: http://localhost:5173,http://localhost:9000
       PAYMENT_MODE: disabled
+      FLOWAY_S3_ENDPOINT: http://127.0.0.1:8333
+      FLOWAY_S3_ACCESS_KEY: floway-ci
+      FLOWAY_S3_SECRET_KEY: floway_disposable_fixture_only
+      FLOWAY_S3_BUCKET: floway-m1
       MEDUSA_DISABLE_TELEMETRY: 'true'
+      MEDUSA_FF_CACHING: 'true'
       NODE_ENV: development
       CI: 'true'
     steps:
@@ -75,29 +92,47 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - run: echo 'e72197f40e5f5ba566d706e484bb268a908dda4f370bebecb5a96e719bea3f9a  package-lock.json' | sha256sum --check
+      - run: echo '77ac17e46c8423b58a3c09432bf49427adfff64b11a87bd1fb9bc086ae344393  package-lock.json' | sha256sum --check
       - name: Ephemeral session secrets
         run: |
           set +x
-          for key in JWT_SECRET COOKIE_SECRET; do
+          for key in JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY; do
             value="$(openssl rand -hex 32)"
             echo "::add-mask::$value"
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
           done
       - run: npm ci --no-audit --no-fund
+      - name: RUB and availability contract tests
+        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs tests/staff-policy.test.mjs tests/tochka-webhook.test.mjs tests/image-codec.test.mjs
       - name: Commerce TypeScript check
         run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate
       - run: npm run migrate
+      - name: Floway-owned schema migration twice and persisted core probes
+        run: |
+          set -euo pipefail
+          export FLOWAY_TEST_MAIL_DIR="$(mktemp -d)"
+          trap 'rm -rf "$FLOWAY_TEST_MAIL_DIR"' EXIT
+          npm exec -- medusa exec ./src/scripts/migrate-floway.ts
+          npm exec -- medusa exec ./src/scripts/migrate-floway.ts
+          npm exec -- medusa exec ./src/scripts/probe-floway-core.ts
+      - name: Native Medusa Tochka adapter feasibility (synthetic only)
+        env:
+          FLOWAY_CI_TOCHKA_ADAPTER: '1'
+        run: npm exec -- medusa exec ./src/scripts/probe-tochka-adapter.ts
+      - name: Initial categories and idempotent rerun
+        run: |
+          npm exec -- medusa exec ./src/scripts/seed-categories.ts
+          npm exec -- medusa exec ./src/scripts/seed-categories.ts
       - run: npm run build
         env:
           FLOWAY_FOUNDATION_BUILD: '1'
       - name: Local HTTP smoke
         run: |
           set -euo pipefail
-          npm run dev > /tmp/floway-commerce.log 2>&1 &
+          setsid ./node_modules/.bin/medusa develop --port 9000 > /tmp/floway-commerce.log 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:9000/health > /tmp/floway-medusa-health; then break; fi
             if ! kill -0 "$pid" 2>/dev/null; then exit 1; fi
@@ -106,3 +141,98 @@ jobs:
           test -s /tmp/floway-medusa-health
           status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:9000/admin/products)"
           test "$status" = 401
+          kill -- -"$pid" 2>/dev/null || true
+          wait "$pid" || true
+          for i in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:9000/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:9000/health >/dev/null 2>&1; then echo 'Stale Commerce server'; exit 1; fi
+      - name: Redis two-process mutual exclusion
+        run: |
+          set -euo pipefail
+          export FLOWAY_LOCK_PROBE_DIR="$(mktemp -d)"
+          FLOWAY_LOCK_PROBE_WORKER=a npm exec -- medusa exec ./src/scripts/probe-lock.ts &
+          a=$!
+          FLOWAY_LOCK_PROBE_WORKER=b npm exec -- medusa exec ./src/scripts/probe-lock.ts &
+          b=$!
+          trap 'kill "$a" "$b" 2>/dev/null || true; rm -rf "$FLOWAY_LOCK_PROBE_DIR"' EXIT
+          wait "$a"
+          wait "$b"
+          test -f "$FLOWAY_LOCK_PROBE_DIR/done-a"
+          test -f "$FLOWAY_LOCK_PROBE_DIR/done-b"
+      - name: Build storefront for cross-service probe
+        working-directory: apps/storefront
+        run: |
+          echo '06b8b899aacca24cdc2fca1398eb4df02a092f94d71dce564ae3b4fc3a85f808  package-lock.json' | sha256sum --check
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Start isolated S3-compatible fixture
+        run: |
+          set -euo pipefail
+          docker run --rm -d --name floway-s3 -p 127.0.0.1:8333:8333 -e AWS_ACCESS_KEY_ID="$FLOWAY_S3_ACCESS_KEY" -e AWS_SECRET_ACCESS_KEY="$FLOWAY_S3_SECRET_KEY" -e S3_BUCKET="$FLOWAY_S3_BUCKET" ghcr.io/chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+          for i in $(seq 1 60); do
+            if curl -sS --max-time 1 http://127.0.0.1:8333 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -sS --max-time 5 http://127.0.0.1:8333 >/dev/null
+      - name: Core HTTP and manual availability probe
+        run: |
+          set -euo pipefail
+          export FLOWAY_TEST_MAIL_DIR="$(mktemp -d)"
+          export FLOWAY_TEST_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e reader@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e recovery@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa exec ./src/scripts/seed-staff-fixture.ts
+          for port in 9000 9001; do
+            if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then echo 'Unexpected previous Commerce server'; exit 1; fi
+          done
+          setsid ./node_modules/.bin/medusa develop --port 9000 >/tmp/floway-core-a.log 2>&1 &
+          a=$!
+          setsid ./node_modules/.bin/medusa develop --port 9001 >/tmp/floway-core-b.log 2>&1 &
+          b=$!
+          trap 'kill -- -"$a" -"$b" 2>/dev/null || true; rm -rf "$FLOWAY_TEST_MAIL_DIR"' EXIT
+          for port in 9000 9001; do
+            for i in $(seq 1 90); do
+              if curl -fsS "http://127.0.0.1:$port/health" >/dev/null; then break; fi
+              sleep 2
+            done
+            curl -fsS "http://127.0.0.1:$port/health" >/dev/null
+          done
+          node tests/core-probe.mjs
+          node tests/staff-recovery-probe.mjs
+          if ! node tests/customer-http-probe.mjs; then
+            grep -h 'FLOWAY_MAIL_FIXTURE' /tmp/floway-core-a.log /tmp/floway-core-b.log || true
+            exit 1
+          fi
+          # Actual uncertain operation is durable. Stop both server process groups
+          # before the offline tool; no automatic recovery on elapsed time.
+          kill -- -"$a" -"$b" 2>/dev/null || true
+          wait "$a" || true
+          wait "$b" || true
+          for port in 9000 9001; do
+            for i in $(seq 1 30); do
+              if ! curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then exit 1; fi
+          done
+          node tests/catalog-recovery-offline.mjs
+          setsid ./node_modules/.bin/medusa develop --port 9000 >/tmp/floway-recovered-a.log 2>&1 &
+          a=$!
+          setsid ./node_modules/.bin/medusa develop --port 9001 >/tmp/floway-recovered-b.log 2>&1 &
+          b=$!
+          for port in 9000 9001; do
+            for i in $(seq 1 90); do
+              if curl -fsS "http://127.0.0.1:$port/health" >/dev/null; then break; fi
+              sleep 2
+            done
+            curl -fsS "http://127.0.0.1:$port/health" >/dev/null
+          done
+          node tests/catalog-recovery-after.mjs
+
+      - name: Stop isolated S3 fixture
+        if: always()
+        run: docker rm -f floway-s3 2>/dev/null || true

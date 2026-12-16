@@ -12,24 +12,26 @@
     "migrate": "medusa db:migrate"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1191.0",
     "@medusajs/admin-sdk": "2.24.0",
     "@medusajs/cli": "2.24.0",
     "@medusajs/framework": "2.24.0",
     "@medusajs/medusa": "2.24.0",
     "posthog-node": "5.57.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@swc/core": "1.7.28",
-    "@typescript/typescript6": "npm:typescript@6.0.3",
     "@types/node": "24.10.0",
     "@types/react": "19.1.8",
     "@types/react-dom": "19.1.6",
+    "@typescript/typescript6": "npm:typescript@6.0.3",
+    "ts-node": "10.9.2",
+    "tsconfig-paths": "4.2.0",
     "typescript": "6.0.3",
     "vite": "8.4.4",
-    "yalc": "1.0.0-pre.53",
-    "ts-node": "10.9.2",
-    "tsconfig-paths": "4.2.0"
+    "yalc": "1.0.0-pre.53"
   }
 }

@@ -1,0 +1,36 @@
+name: Image dependency lock candidate
+on:
+  push:
+    branches: [core/m1]
+    paths: ['.github/workflows/image-lock-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/commerce
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: echo 'e72197f40e5f5ba566d706e484bb268a908dda4f370bebecb5a96e719bea3f9a  package-lock.json' | sha256sum --check
+      - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact sharp@0.35.6 @aws-sdk/client-s3@3.1191.0
+      - name: Export candidate exact bytes (public dependency metadata, no secrets)
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {createHash} from 'node:crypto';
+          for(const [name,path] of [['MANIFEST','package.json'],['LOCK','package-lock.json']]){
+            const bytes=fs.readFileSync(path),encoded=bytes.toString('base64');
+            const chunks=encoded.match(/.{1,3000}/g);
+            console.log('FLOWAY_IMAGE_'+name+'_META '+JSON.stringify({bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),chunks:chunks.length}));
+            for(let i=0;i<chunks.length;i++)console.log('FLOWAY_IMAGE_'+name+'_CHUNK '+i+' '+chunks[i]);
+          }
+          JS

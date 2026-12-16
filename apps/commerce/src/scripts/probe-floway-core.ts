@@ -1,0 +1,93 @@
+import type { ExecArgs } from '@medusajs/framework/types';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { flowayDb, rows } from '../lib/floway-db';
+import {beginNativeMutation,finishNativeMutation,proveAvailable,catalogReadVersion,catalogReadCurrent,galleryMutation} from '../lib/catalog-boundary';
+import { enqueueJob,claimJob,finishJob } from '../lib/core-jobs';
+import { parseSetting,readSetting,writeSetting } from '../lib/core-settings';
+import { issueLink,exchangeLink,sessionAccount,digest } from '../lib/customer-auth';
+import { readdir,readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+export default async function probe({container}:ExecArgs){
+  assert.equal(process.env.CI,'true');assert.equal(process.env.PAYMENT_MODE,'disabled');
+  const db=flowayDb(container),key=randomUUID(),kind='fixture:'+key;
+  const job=await enqueueJob(db,kind,key,{fixture:true},2);
+  assert.equal((await enqueueJob(db,kind,key,{fixture:true},2)).id,job.id);
+  await assert.rejects(enqueueJob(db,kind,key,{fixture:false},2));
+  const contenders=await Promise.all([claimJob(db,kind,2),claimJob(db,kind,2)]);
+  assert.equal(contenders.filter(Boolean).length,1);
+  const first=contenders.find(Boolean)!;
+  await sleep(2200);
+  const second=await claimJob(db,kind,30);assert.ok(second);assert.equal(second.id,first.id);assert.equal(second.attempts,2);
+  assert.equal(await finishJob(db,first,true),false);
+  assert.equal(await finishJob(db,second,true),true);
+  assert.equal(await claimJob(db,kind),null);
+  const bad=await enqueueJob(db,kind,'failure',{fixture:true},1);
+  const claimed=await claimJob(db,kind,30);assert.ok(claimed);assert.equal(claimed.id,bad.id);
+  assert.equal(await finishJob(db,claimed,false),true);
+  assert.equal(await claimJob(db,kind),null);
+  assert.equal((await rows<{state:string}>(db,'select state from floway_core.job where id=?',[bad.id]))[0].state,'dead');
+  console.log('PASS durable queue deduplication, concurrent claim, lease recovery, fencing and bounded failure');
+  assert.throws(()=>parseSetting('season',{mode:'scheduled',startsAt:'bad',endsAt:'bad'}));
+  const setting=await readSetting(db,'season');const version=setting?.version??0;
+  const value={mode:'off',startsAt:null,endsAt:null};
+  const changes=await Promise.all([writeSetting(db,'season',value,version,'ci-staff-a'),writeSetting(db,'season',value,version,'ci-staff-b')]);
+  assert.equal(changes.filter(Boolean).length,1);
+  assert.equal((await readSetting(db,'season'))?.version,version+1);
+  const audit=await rows<{change:unknown}>(db,"select change from floway_core.audit where entity='season' and action='settings.write' and change->>'to'=?",[String(version+1)]);
+  assert.equal(audit.length,1);assert.deepEqual(audit[0].change,{from:version,to:version+1});
+  console.log('PASS settings optimistic concurrency and transactional redacted audit');
+  const email='expiry-'+key+'@example.invalid';
+  await issueLink(db,email,{name:'Fixture',phone:'+70000000000',consentVersion:'m1-fixture-v1'});
+  const dir=process.env.FLOWAY_TEST_MAIL_DIR!;let token='';
+  for(const name of await readdir(dir)){const data=JSON.parse(await readFile(join(dir,name),'utf8'));if(data.email===email)token=data.token;}
+  assert.ok(token);
+  await db.raw("update floway_core.magic_link set expires_at=now()-interval '1 second' where digest=?",[digest(token)]);
+  assert.equal(await exchangeLink(db,token,null),null);
+  assert.equal(await sessionAccount(db,token),null);
+  console.log('PASS expired magic link rejection against persisted state');
+  // Deterministic concurrent proof: a writer cannot claim while evidence
+  // holds the transaction lock; a durable pending writer blocks evidence.
+  let entered!:()=>void,release!:()=>void;
+  const inside=new Promise<void>(r=>{entered=r;}),hold=new Promise<void>(r=>{release=r;});
+  const proof=proveAvailable(db,'prod_fixture',async()=>{entered();await hold;return ['prod_fixture'];});
+  await inside;
+  let writerClaimed=false;
+  const writer=beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',['metadata'],true).then(x=>{writerClaimed=true;return x;});
+  await sleep(100);assert.equal(writerClaimed,false);
+  release();assert.equal((await proof).status,'available');
+  const mutation=await writer;assert.ok(mutation);
+  assert.equal((await proveAvailable(db,'prod_fixture',async()=>['prod_fixture'])).status,'busy');
+  assert.equal(await beginNativeMutation(db,'ci-staff-b','products.write','prod_fixture',[],true),null);
+  await finishNativeMutation(db,mutation,200,'prod_fixture');
+  assert.equal((await proveAvailable(db,'prod_fixture',async()=>[])).status,'unavailable');
+  const evidence=await rows<{product_id:string}>(db,'select product_id from floway_core.availability_probe where product_id=?',['prod_fixture']);assert.ok(evidence.length>=1);
+  console.log('PASS transactional catalog evidence boundary, concurrent writer exclusion, durable pending gate and immutable evidence');
+  const stable=await catalogReadVersion(db);assert.notEqual(stable,null);
+  assert.equal(await catalogReadCurrent(db,stable!),true);
+  const write=await beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',[],true);assert.ok(write);
+  assert.equal(await catalogReadCurrent(db,stable!),false);
+  await assert.rejects(galleryMutation(db,async()=>null));
+  await finishNativeMutation(db,write,400,null,true);
+  assert.notEqual(await catalogReadVersion(db),null);
+  assert.equal(await catalogReadCurrent(db,stable!),false);
+  const galleryVersion=await catalogReadVersion(db);assert.notEqual(galleryVersion,null);
+  await galleryMutation(db,async()=>null);
+  assert.equal(await catalogReadCurrent(db,galleryVersion!),false);
+  const uncertain=await beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',[],true);assert.ok(uncertain);
+  await finishNativeMutation(db,uncertain,500,null);
+  assert.equal(await catalogReadVersion(db),null);
+  assert.equal((await proveAvailable(db,'prod_fixture',async()=>['prod_fixture'])).status,'busy');
+  assert.equal(await beginNativeMutation(db,'ci-staff-b','products.write','prod_fixture',[],true),null);
+  const [record]=await rows<{result:string}>(db,'select result from floway_core.audit where id=?',[uncertain.id]);
+  assert.equal(record.result,'failed_or_unknown');
+  // Disposable fixture teardown only: this synthetic mutation performed no native work.
+  // Production reconciliation must verify the native result before clearing the marker.
+  await db.transaction(async trx=>{
+    await trx.raw("update floway_core.audit set result='rolled_back' where id=?",[uncertain.id]);
+    await trx.raw('update floway_core.catalog_boundary set active=null,version=version+1 where id=1 and active=?',[uncertain.id]);
+  });
+  assert.notEqual(await catalogReadVersion(db),null);
+  console.log('PASS catalog read version invalidation, gallery version, proven rollback and uncertain outcome retained');
+}

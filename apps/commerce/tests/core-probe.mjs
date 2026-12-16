@@ -1,0 +1,363 @@
+// Disposable DB only. Exercises real Medusa HTTP APIs on two workers sharing PostgreSQL/Redis.
+import assert from 'node:assert/strict';
+import { randomUUID,createHash } from 'node:crypto';
+import { spawn,spawnSync } from 'node:child_process';
+import sharp from 'sharp';
+import pg from 'pg';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {enroll} from './staff-mfa-helper.mjs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { minorToRub, rubToMinor } from '../src/lib/rub.ts';
+assert.equal(process.env.CI, 'true', 'Fixture must run only in disposable CI');
+assert.equal(process.env.PAYMENT_MODE, 'disabled');
+const a = 'http://127.0.0.1:9000', b = 'http://127.0.0.1:9001';
+const email = 'staff@example.invalid', password = process.env.FLOWAY_TEST_PASSWORD;
+assert.ok(password);
+const suffix = randomUUID();
+async function request(base, path, { method = 'GET', body, token, key, expected = [200] } = {}) {
+  const response = await fetch(base + path, {
+    method, redirect: 'error', signal: AbortSignal.timeout(45000),
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(token ? { authorization: 'Bearer ' + token } : {}),
+      ...(key ? { 'x-publishable-api-key': key } : {})
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  assert.ok(expected.includes(response.status), method + ' ' + path + ' unexpected HTTP ' + response.status);
+  const data = await response.json().catch(() => null);
+  return { status: response.status, data };
+}
+const staff=(await enroll(request,a,email,password)).token;
+const reader=(await enroll(request,a,'reader@example.invalid',password)).token;
+console.log('PASS native staff TOTP enrollment and challenge, no MFA bypass');
+await request(a,'/admin/products',{token:reader});
+await request(a,'/admin/products',{method:'POST',token:reader,body:{title:'Forbidden'},expected:[403]});
+await request(a,'/admin/users',{token:reader,expected:[403]});
+await request(a,'/floway/staff/settings/season',{token:reader,expected:[403]});
+const settingsBefore=(await request(a,'/floway/staff/settings/season',{token:staff})).data.setting;
+const settingValue={mode:'off',startsAt:null,endsAt:null};
+const expectedVersion=settingsBefore?.version??0;
+const edits=await Promise.all([request(a,'/floway/staff/settings/season',{method:'POST',token:staff,body:{value:settingValue,expectedVersion},expected:[200,409]}),request(b,'/floway/staff/settings/season',{method:'POST',token:staff,body:{value:settingValue,expectedVersion},expected:[200,409]})]);
+assert.deepEqual(edits.map(e=>e.status).sort(),[200,409]);
+console.log('PASS server-side role allowlist and settings HTTP optimistic concurrency');
+const additionalSettings=[
+  ['delivery',{enabled:true,minimumOrderMinor:400000,zones:[{id:'fixture',name:'Fixture',feeMinor:null,quoteRequired:true}]},{enabled:true,minimumOrderMinor:0.1,zones:[]}],
+  ['pickup',{enabled:true,address:'Synthetic pickup',instructions:'Fixture'},{enabled:true,address:'',instructions:''}],
+  ['promotions',{enabled:false,promotionIds:[]},{enabled:true,promotionIds:['not-a-promotion']}],
+  ['banners',{items:[{id:'fixture',title:'Fixture',text:'Plain text',assetId:null,enabled:false}]},{items:[{id:'fixture',title:'Fixture',text:'',assetId:'../../secret',enabled:true}]}],
+  ['collections',{items:[]},{items:[{collectionId:'bad',enabled:true}]}],
+  ['contacts',{name:'Fixture',email:'fixture@example.invalid',phone:'+70000000000',address:'Fixture'},{name:'Fixture',email:'fixture@example.invalid',phone:'+70000000000',address:'Fixture',secret:'no'}],
+  ['delivery_payment_page',{text:'Fixture'},{text:42}],
+];
+for(const [setting,valid,invalid] of additionalSettings){
+  const path='/floway/staff/settings/'+setting;
+  await request(a,path,{token:reader,expected:[403]});
+  const before=(await request(a,path,{token:staff})).data.setting,expectedVersion=before?.version??0;
+  await request(a,path,{method:'POST',token:staff,body:{value:invalid,expectedVersion},expected:[400]});
+  const saved=(await request(a,path,{method:'POST',token:staff,body:{value:valid,expectedVersion}})).data.setting;
+  assert.equal(saved.version,expectedVersion+1);
+  assert.deepEqual((await request(b,path,{token:staff})).data.setting,saved);
+  await request(b,path,{method:'POST',token:staff,body:{value:valid,expectedVersion},expected:[409]});
+}
+console.log('PASS typed delivery, pickup, promotion references, banner, collection and page settings with cross-worker version conflicts');
+const admin = async (path, body) => (await request(a, path, { method:body === undefined ? 'GET' : 'POST', body, token:staff })).data;
+await request(a, '/admin/products', {expected:[401,403]});
+const channel = (await admin('/admin/sales-channels', {name:'CI '+suffix})).sales_channel;
+const apiKey = (await admin('/admin/api-keys', {title:'CI '+suffix,type:'publishable'})).api_key;
+await admin('/admin/api-keys/'+apiKey.id+'/sales-channels', {add:[channel.id]});
+const key = apiKey.token;
+assert.ok(key);
+await request(a,'/auth/customer/emailpass/register',{method:'POST',body:{email:'fixture@example.invalid',password},expected:[404]});
+await request(a,'/auth/customer/emailpass',{method:'POST',body:{email:'fixture@example.invalid',password},expected:[404]});
+await request(a,'/store/customers/me',{token:staff,key,expected:[404]});
+await request(a,'/admin/products',{key,expected:[401,403]});
+console.log('PASS native customer password and unfinished customer routes denied');
+const region = (await admin('/admin/regions',{name:'RUB CI '+suffix,currency_code:'rub',countries:['ru'],automatic_taxes:false,payment_providers:['pp_floway-disabled_disabled']})).region;
+assert.equal(region.currency_code,'rub');
+const initial=(await admin('/admin/product-categories?limit=100&fields=id,name,handle,is_active')).product_categories;
+const expectedInitial=['new-year','flowers-in-packs','flower-sets','interior-bouquets','arrangements','kenzan-sets','accessories'];
+assert.equal(initial.length,7);
+assert.deepEqual(initial.map(c=>c.handle).sort(),expectedInitial.sort());
+assert.deepEqual(initial.filter(c=>c.is_active).map(c=>c.handle),['new-year']);
+const publicInitial=(await request(a,'/store/product-categories?fields=id,handle',{key})).data.product_categories;
+assert.deepEqual(publicInitial.map(c=>c.handle),['new-year']);
+console.log('PASS persisted initial categories and repeated seed');
+const root=(await admin('/admin/product-categories',{name:'Enabled '+suffix,handle:'enabled-'+suffix,is_active:true,is_internal:false})).product_category;
+const child=(await admin('/admin/product-categories',{name:'Child '+suffix,handle:'child-'+suffix,parent_category_id:root.id,is_active:true,is_internal:false})).product_category;
+const other=(await admin('/admin/product-categories',{name:'Disabled '+suffix,handle:'disabled-'+suffix,is_active:false,is_internal:false})).product_category;
+const productBody = (status, visible=true, categoryId=child.id, label=status) => ({
+  title:'Fixture '+suffix+' '+label,status,handle:suffix+'-'+label,
+  thumbnail:'https://example.invalid/fixture-native-thumbnail',images:[{url:'https://example.invalid/fixture-native-image'}],
+  metadata:{floway_visible:visible,floway_details:{composition:'Ель, хлопок',unit:'шт.',stemCount:5},private_fixture:'not public'},categories:[{id:categoryId}],
+  options:[{title:'Default',values:['Default']}],
+  variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:[{currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))}]}],
+  sales_channels:[{id:channel.id}]
+});
+const product=(await admin('/admin/products',productBody('published'))).product;
+// Real native pre-workflow validation failures must not strand the shared gate.
+const missing='prod_'+randomUUID().replaceAll('-','');
+await request(a,'/admin/products/'+missing,{method:'POST',token:staff,body:{title:'Missing fixture'},expected:[404]});
+await request(b,'/store/products/'+product.id+'?fields=id',{key});
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title}});
+await request(a,'/admin/products',{method:'POST',token:staff,body:{title:123},expected:[400]});
+await request(b,'/store/products/'+product.id+'?fields=id',{key});
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title}});
+const rejected=(await request(a,'/floway/staff/probes/audit',{token:staff})).data.audit;
+assert.ok(rejected.some(x=>x.entity===missing&&x.result==='rolled_back'&&x.change.httpStatus===404));
+const checkGate=new pg.Client({connectionString:process.env.DATABASE_URL});await checkGate.connect();
+try{
+  // Wait for the last ordinary success audit completion, then assert no marker.
+  for(let i=0;i<30;i++){
+    const row=(await checkGate.query('select active from floway_core.catalog_boundary where id=1')).rows[0];
+    if(row.active===null)break;
+    await sleep(50);
+  }
+  assert.equal((await checkGate.query('select active from floway_core.catalog_boundary where id=1')).rows[0].active,null);
+}finally{await checkGate.end();}
+console.log('PASS real HTTP missing product and native validation rejection leave catalog and writes available');
+const tracked=productBody('draft',true,child.id,'tracked');
+tracked.variants[0].manage_inventory=true;
+await request(a,'/admin/products',{method:'POST',token:staff,body:tracked,expected:[400]});
+const omitted=productBody('draft',true,child.id,'omitted-tracking');
+delete omitted.variants[0].manage_inventory;
+const omittedProduct=(await admin('/admin/products',omitted)).product;
+const omittedPersisted=(await request(b,'/admin/products/'+omittedProduct.id+'?fields=id,*variants',{token:staff})).data.product;
+assert.equal(omittedPersisted.variants[0].manage_inventory,false);
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{variants:[{id:product.variants[0].id,manage_inventory:true}]},expected:[400]});
+console.log('PASS explicit tracking denied, omitted tracking normalized, persisted untracked variant');
+const draft=(await admin('/admin/products',productBody('draft'))).product;
+const hidden=(await admin('/admin/products',productBody('published',false,child.id,'hidden'))).product;
+const unavailable=(await admin('/admin/products',productBody('published',true,other.id,'disabled-category'))).product;
+assert.ok(product.id && draft.id && hidden.id && unavailable.id);
+const queried=(await request(a,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
+const visible=queried.find(p=>p.id===product.id);
+assert.ok(visible);
+assert.deepEqual(visible.details,{composition:'Ель, хлопок',unit:'шт.',stemCount:5});
+assert.ok(!('metadata' in visible));
+assert.equal(visible.thumbnail,null);assert.deepEqual(visible.images,[]);
+const detailBefore=(await request(a,'/store/products/'+product.id+'?fields=id,metadata',{key})).data.product;
+assert.deepEqual(detailBefore.details,visible.details);
+assert.ok(!('metadata' in detailBefore));
+await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,body:{metadata:{floway_details:{composition:' ',unit:'шт.'}}},expected:[400]});
+await admin('/admin/products/'+product.id,{metadata:{floway_visible:true,floway_details:{composition:'Хвоя',unit:'пачка',stemCount:10}}});
+const detailAfter=(await request(b,'/store/products/'+product.id+'?fields=id',{key})).data.product;
+assert.deepEqual(detailAfter.details,{composition:'Хвоя',unit:'пачка',stemCount:10});
+console.log('PASS product details persistence, validation and private metadata projection');
+for(const denied of [draft,hidden,unavailable]) {
+  assert.ok(!queried.some(p=>p.id===denied.id));
+  await request(a,'/store/products/'+denied.id+'?fields=id',{key,expected:[404]});
+  const filtered=(await request(a,'/store/products?id='+denied.id+'&fields=id',{key})).data.products;
+  assert.equal(filtered.length,0);
+}
+await request(a,'/store/products/'+product.id+'?fields=id',{key});
+const cats=(await request(a,'/store/product-categories?fields=id,name,*category_children,*products',{key})).data.product_categories;
+assert.ok(cats.some(c=>c.id===child.id));
+assert.ok(!cats.some(c=>c.id===other.id));
+assert.ok(cats.every(c=>!('products' in c) && !('category_children' in c)));
+await request(a,'/store/product-categories/'+other.id+'?fields=id',{key,expected:[404]});
+await request(a,'/store/collections?fields=*products',{key,expected:[404]});
+await request(a,'/store/search',{method:'POST',key,body:{},expected:[404]});
+await request(a,'/store/carts',{method:'POST',key,body:{region_id:region.id},expected:[404]});
+const proofPath='/floway/staff/probes/availability-intent';
+await request(a,proofPath,{method:'POST',token:reader,body:{productId:product.id},expected:[403]});
+async function availabilityEvidence(productId){
+  // A just-completed HTTP native write may still be recording its durable
+  // result; only retry explicitly busy, never unavailable or unexpected errors.
+  for(let i=0;i<30;i++){
+    const response=await request(b,proofPath,{method:'POST',token:staff,body:{productId},expected:[201,409]});
+    if(response.data.status!=='busy')return response;
+    await sleep(100);
+  }
+  throw new Error('Catalog boundary remained pending');
+}
+assert.equal((await availabilityEvidence(product.id)).status,201);
+assert.equal((await availabilityEvidence(hidden.id)).data.status,'unavailable');
+await admin('/admin/product-categories/'+root.id,{is_active:false});
+assert.equal((await availabilityEvidence(product.id)).data.status,'unavailable');
+await request(b,'/store/products/'+product.id+'?fields=id',{key,expected:[404]});
+await request(b,'/store/product-categories/'+child.id+'?fields=id',{key,expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:true});
+await request(b,'/store/products/'+product.id+'?fields=id',{key});
+const audit=(await request(a,'/floway/staff/probes/audit',{token:staff})).data.audit;
+assert.ok(audit.some(x=>x.action==='products.write'&&x.entity===product.id&&x.result==='success'&&x.change.fields.includes('metadata')));
+assert.ok(audit.some(x=>x.action==='product-categories.write'&&x.entity===root.id&&x.result==='success'));
+assert.ok(!JSON.stringify(audit).includes('not public'));
+console.log('PASS direct visibility, hidden parent, nested-field and unfinished-route denial');
+console.log('PASS native catalog mutation audit and persisted availability evidence before/after disable');
+// Private S3 upload and durable worker recovery: actual child process exits before ack.
+const uploadBytes=await sharp({create:{width:32,height:48,channels:3,background:'#24553a'}}).jpeg().withMetadata().toBuffer();
+const upload=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data;
+assert.equal(upload.state,'staged');
+const actorId=JSON.parse(Buffer.from(staff.split('.')[1],'base64url').toString('utf8')).actor_id;
+assert.equal(typeof actorId,'string');
+const digest=x=>createHash('sha256').update(x).digest('hex');
+const originalKey='original/'+digest(actorId)+'/'+digest(uploadBytes);
+const unauthenticatedObject=await fetch('http://127.0.0.1:8333/floway-m1/'+originalKey,{signal:AbortSignal.timeout(10000)});
+assert.ok([401,403].includes(unauthenticatedObject.status),'S3 must deny anonymous access to original');
+await request(a,'/floway/staff/assets/'+upload.id+'/retry',{method:'POST',token:staff,body:{},expected:[409]});
+await request(a,'/floway/staff/assets/'+upload.id+'/retry',{method:'POST',token:reader,body:{},expected:[403]});
+assert.equal((await request(b,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data.id,upload.id);
+await request(a,'/floway/staff/assets',{method:'POST',token:reader,body:{data:uploadBytes.toString('base64')},expected:[403]});
+await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:Buffer.from('<svg>malicious</svg>').toString('base64')},expected:[400]});
+await request(a,'/floway/images/'+upload.id,{expected:[404]});
+const crashed=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_CI_CRASH_ASSET:'1'},stdio:'inherit',timeout:45000});
+assert.equal(crashed.status,17);
+await sleep(2500);
+const resumed=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});
+assert.equal(resumed.status,0);
+assert.equal((await request(b,'/floway/staff/assets/'+upload.id,{token:staff})).data.state,'ready');
+await request(b,'/floway/images/'+upload.id,{expected:[404]});
+const gallery=(await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:[upload.id]}})).data;
+assert.equal(gallery.primary,upload.id);
+const images=(await request(b,'/floway/images/product/'+product.id)).data;assert.deepEqual(images.ids,[upload.id]);
+const img=await fetch(b+'/floway/images/'+upload.id,{signal:AbortSignal.timeout(15000)});
+assert.equal(img.status,200);assert.equal(img.headers.get('content-type'),'image/webp');
+const galleryProjection=(await request(b,'/store/products/'+product.id+'?fields=id,thumbnail,*images',{key})).data.product;
+assert.equal(galleryProjection.thumbnail,'/floway/images/'+upload.id);
+assert.deepEqual(galleryProjection.images,[{id:upload.id,rank:0,url:'/floway/images/'+upload.id}]);
+assert.equal((await sharp(Buffer.from(await img.arrayBuffer())).metadata()).exif,undefined);
+await admin('/admin/product-categories/'+root.id,{is_active:false});
+await request(a,'/floway/images/'+upload.id,{expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:true});
+console.log('PASS private S3 asset quarantine, duplicate upload, real worker crash/restart, gallery and visibility-gated derivative');
+// Exhaust a separate asset through real isolated worker crashes, then requeue
+// exactly once through the authorized API and process via the continuous worker.
+const retryBytes=await sharp({create:{width:12,height:16,channels:3,background:'#345645'}}).png().toBuffer();
+const retry=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:retryBytes.toString('base64')},expected:[202]})).data;
+for(let attempt=1;attempt<=3;attempt++){
+  const failure=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_CI_CRASH_ASSET:'1'},stdio:'inherit',timeout:45000});
+  assert.equal(failure.status,17);await sleep(2500);
+}
+const sweep=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});
+assert.equal(sweep.status,0);
+const exhausted=(await request(a,'/floway/staff/assets/'+retry.id,{token:staff})).data;
+assert.equal(exhausted.state,'failed');assert.equal(exhausted.job.state,'dead');assert.equal(exhausted.job.attempts,3);
+const retried=await Promise.all([request(a,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[202,409]}),request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[202,409]})]);
+assert.deepEqual(retried.map(r=>r.status).sort(),[202,409]);
+const running=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
+try{
+  let ready=false;
+  for(let i=0;i<30;i++){
+    const status=(await request(b,'/floway/staff/assets/'+retry.id,{token:staff})).data;
+    if(status.state==='ready'){assert.equal(status.job.attempts,1);ready=true;break;}
+    assert.equal(running.exitCode,null);await sleep(1000);
+  }
+  assert.ok(ready,'Continuous worker must process manually retried asset');
+}finally{try{process.kill(-running.pid,'SIGTERM');}catch{}}
+await request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[409]});
+const ordered=[retry.id,upload.id];
+await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:ordered}});
+const reordered=(await request(b,'/store/products/'+product.id+'?fields=id,thumbnail,*images',{key})).data.product;
+assert.equal(reordered.thumbnail,'/floway/images/'+retry.id);
+assert.deepEqual(reordered.images,ordered.map((id,rank)=>({id,rank,url:'/floway/images/'+id})));
+assert.ok(!JSON.stringify(reordered).includes('example.invalid'));
+console.log('PASS sanitized Store gallery projection, main image, ordered additional images and native URL isolation');
+ // Hold the gallery relation only in disposable CI. This forces an HTTP
+ // reader to finish its visibility snapshot and then block before projection.
+ // A second real Medusa server changes category/product state while it waits.
+ const blocker=new pg.Client({connectionString:process.env.DATABASE_URL});
+ const observer=new pg.Client({connectionString:process.env.DATABASE_URL});
+ await blocker.connect();await observer.connect();
+ const blockerPid=(await blocker.query('select pg_backend_pid() as pid')).rows[0].pid;
+ async function interleavedRead(path,mutate){
+   await blocker.query('begin');
+   let pending;
+   try{
+     await blocker.query('lock table floway_core.product_asset in access exclusive mode');
+     pending=fetch(a+path,{headers:{'x-publishable-api-key':key},redirect:'error',signal:AbortSignal.timeout(45000)});
+     // Attach rejection handler immediately so an early HTTP/network failure is observed.
+     pending.catch(()=>{});
+     let waiting=false;
+     for(let i=0;i<100;i++){
+       const q=await observer.query("select exists(select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid)) and query ilike '%product_asset%') as waiting",[blockerPid]);
+       if(q.rows[0].waiting){waiting=true;break;}
+       await sleep(50);
+     }
+     assert.ok(waiting,'Reader must reach locked gallery query before writer runs');
+     await mutate();
+   }finally{await blocker.query('rollback');}
+   const response=await pending;
+   assert.equal(response.status,503,'Mixed-version public response must be discarded');
+   assert.deepEqual(await response.json(),{message:'Catalog temporarily unavailable'});
+ }
+ const adminB=async(path,body)=>(await request(b,path,{method:'POST',token:staff,body})).data;
+ let neverVisible;
+ try{
+   await interleavedRead('/store/products/'+product.id+'?fields=id,title',async()=>{
+     await adminB('/admin/product-categories/'+root.id,{is_active:false});
+     await adminB('/admin/products/'+product.id,{title:'Hidden revision '+suffix});
+     neverVisible=(await adminB('/admin/products',productBody('published',true,child.id,'never-visible'))).product;
+   });
+   await request(b,'/store/products/'+neverVisible.id+'?fields=id',{key,expected:[404]});
+   await request(b,'/store/products/'+product.id+'?fields=id',{key,expected:[404]});
+   await adminB('/admin/product-categories/'+root.id,{is_active:true});
+   await adminB('/admin/products/'+neverVisible.id,{metadata:{floway_visible:false}});
+   await interleavedRead('/floway/images/product/'+product.id,async()=>{
+     await adminB('/admin/product-categories/'+root.id,{is_active:false});
+   });
+   await adminB('/admin/product-categories/'+root.id,{is_active:true});
+   await interleavedRead('/floway/images/'+retry.id,async()=>{
+     await adminB('/admin/product-categories/'+root.id,{is_active:false});
+   });
+   await adminB('/admin/product-categories/'+root.id,{is_active:true});
+ }finally{await blocker.end();await observer.end();}
+ console.log('PASS deterministic two-worker stale catalog, gallery and derivative responses rejected');
+
+console.log('PASS anonymous S3 denial, exhausted lease observability, concurrent authorized retry and continuous worker');
+const calculated=visible.variants[0].calculated_price;
+assert.equal(calculated.currency_code,'rub');
+assert.equal(rubToMinor(String(calculated.calculated_amount)),399999);
+console.log('PASS published-only Store API and RUB major/minor boundary');
+// Manual availability replaces last-unit reservation. Assert untracked variants and cross-worker visibility of persisted data.
+const secondWorker=(await request(b,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
+assert.ok(secondWorker.some(p=>p.id===product.id));
+assert.ok(!secondWorker.some(p=>[draft.id,hidden.id,unavailable.id].includes(p.id)));
+const stored=(await admin('/admin/products/'+product.id+'?fields=id,*variants')).product;
+assert.equal(stored.variants[0].manage_inventory,false);
+console.log('PASS cross-worker catalog persistence and untracked variant (not Redis lock contention proof)');
+const storefront=spawn(process.execPath,['build'],{
+  cwd:new URL('../../storefront/',import.meta.url),
+  env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key},
+  stdio:['ignore','inherit','inherit']
+});
+try {
+  let passed=false;
+  for(let i=0;i<30;i++){
+    try {const response=await fetch('http://127.0.0.1:5173/health/commerce',{signal:AbortSignal.timeout(7000)});
+      if(response.status===200 && await response.text()==='ok'){passed=true;break;}
+    } catch {}
+    if(storefront.exitCode!==null) break;
+    await sleep(1000);
+  }
+  assert.ok(passed,'SvelteKit server must reach real Medusa Store API');
+  console.log('PASS SvelteKit BFF Store API integration');
+} finally {storefront.kill();}
+
+// Trigger a real native workflow rejection (duplicate handle) after the
+// guard admits a valid body. The wrapper has no authoritative rollback
+// signal, so conservatively retain uncertainty until offline reconciliation.
+const duplicate=productBody('draft',true,child.id,'duplicate-handle');
+duplicate.handle=product.handle;
+await request(a,'/admin/products',{method:'POST',token:staff,body:duplicate,expected:[400,409,422,500]});
+const evidenceDb=new pg.Client({connectionString:process.env.DATABASE_URL});await evidenceDb.connect();
+let pending;
+try{
+  for(let i=0;i<40;i++){
+    pending=(await evidenceDb.query("select b.active::text as id,b.version::text,a.result,a.action,a.entity from floway_core.catalog_boundary b join floway_core.audit a on a.id=b.active where b.id=1")).rows[0];
+    if(pending?.result==='failed_or_unknown')break;
+    await sleep(50);
+  }
+  assert.equal(pending?.result,'failed_or_unknown');
+  assert.equal(pending.action,'products.write');
+  assert.equal((await evidenceDb.query('select count(*)::int as n from product where handle=$1 and deleted_at is null',[product.handle])).rows[0].n,1);
+}finally{await evidenceDb.end();}
+for(const base of [a,b]){
+  await request(base,'/store/products/'+product.id+'?fields=id',{key,expected:[503]});
+  await request(base,'/floway/images/'+retry.id,{expected:[503]});
+  await request(base,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title},expected:[409]});
+  await request(base,proofPath,{method:'POST',token:staff,body:{productId:product.id},expected:[409]});
+}
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff}),{mode:0o600,flag:'wx'});
+console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');
