@@ -48,19 +48,45 @@ await request(a,'/admin/products',{key,expected:[401,403]});
 console.log('PASS native customer/staff actor separation (not granular RBAC)');
 const region = (await admin('/admin/regions',{name:'RUB CI '+suffix,currency_code:'rub',countries:['ru'],automatic_taxes:false,payment_providers:['pp_floway-disabled_disabled']})).region;
 assert.equal(region.currency_code,'rub');
-const productBody = (status) => ({
-  title:'Fixture '+suffix+' '+status,status,handle:suffix+'-'+status,
+const root=(await admin('/admin/product-categories',{name:'Enabled '+suffix,handle:'enabled-'+suffix,is_active:true,is_internal:false})).product_category;
+const child=(await admin('/admin/product-categories',{name:'Child '+suffix,handle:'child-'+suffix,parent_category_id:root.id,is_active:true,is_internal:false})).product_category;
+const other=(await admin('/admin/product-categories',{name:'Disabled '+suffix,handle:'disabled-'+suffix,is_active:false,is_internal:false})).product_category;
+const productBody = (status, visible=true, categoryId=child.id, label=status) => ({
+  title:'Fixture '+suffix+' '+label,status,handle:suffix+'-'+label,
+  metadata:{floway_visible:visible},categories:[{id:categoryId}],
   options:[{title:'Default',values:['Default']}],
   variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:[{currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))}]}],
   sales_channels:[{id:channel.id}]
 });
 const product=(await admin('/admin/products',productBody('published'))).product;
 const draft=(await admin('/admin/products',productBody('draft'))).product;
-assert.ok(product.id && draft.id);
+const hidden=(await admin('/admin/products',productBody('published',false,child.id,'hidden'))).product;
+const unavailable=(await admin('/admin/products',productBody('published',true,other.id,'disabled-category'))).product;
+assert.ok(product.id && draft.id && hidden.id && unavailable.id);
 const queried=(await request(a,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
 const visible=queried.find(p=>p.id===product.id);
 assert.ok(visible);
-assert.ok(!queried.some(p=>p.id===draft.id));
+for(const denied of [draft,hidden,unavailable]) {
+  assert.ok(!queried.some(p=>p.id===denied.id));
+  await request(a,'/store/products/'+denied.id+'?fields=id',{key,expected:[404]});
+  const filtered=(await request(a,'/store/products?id='+denied.id+'&fields=id',{key})).data.products;
+  assert.equal(filtered.length,0);
+}
+await request(a,'/store/products/'+product.id+'?fields=id',{key});
+const cats=(await request(a,'/store/product-categories?fields=id,name,*category_children,*products',{key})).data.product_categories;
+assert.ok(cats.some(c=>c.id===child.id));
+assert.ok(!cats.some(c=>c.id===other.id));
+assert.ok(cats.every(c=>!('products' in c) && !('category_children' in c)));
+await request(a,'/store/product-categories/'+other.id+'?fields=id',{key,expected:[404]});
+await request(a,'/store/collections?fields=*products',{key,expected:[404]});
+await request(a,'/store/search',{method:'POST',key,body:{},expected:[404]});
+await request(a,'/store/carts',{method:'POST',key,body:{region_id:region.id},expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:false});
+await request(b,'/store/products/'+product.id+'?fields=id',{key,expected:[404]});
+await request(b,'/store/product-categories/'+child.id+'?fields=id',{key,expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:true});
+await request(b,'/store/products/'+product.id+'?fields=id',{key});
+console.log('PASS direct visibility, hidden parent, nested-field and unfinished-route denial');
 const calculated=visible.variants[0].calculated_price;
 assert.equal(calculated.currency_code,'rub');
 assert.equal(rubToMinor(String(calculated.calculated_amount)),399999);
@@ -68,7 +94,7 @@ console.log('PASS published-only Store API and RUB major/minor boundary');
 // Manual availability replaces last-unit reservation. Assert untracked variants and cross-worker visibility of persisted data.
 const secondWorker=(await request(b,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
 assert.ok(secondWorker.some(p=>p.id===product.id));
-assert.ok(!secondWorker.some(p=>p.id===draft.id));
+assert.ok(!secondWorker.some(p=>[draft.id,hidden.id,unavailable.id].includes(p.id)));
 const stored=(await admin('/admin/products/'+product.id+'?fields=id,*variants')).product;
 assert.equal(stored.variants[0].manage_inventory,false);
 console.log('PASS cross-worker catalog persistence and untracked variant (not Redis lock contention proof)');

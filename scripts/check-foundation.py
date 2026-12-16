@@ -14,7 +14,7 @@ for line in (root/'docs/BACKLOG.md').read_text().splitlines():
     assert len(fields)==7, fields
     key, priority, milestone, deps, title, acceptance, status = fields
     assert key not in tasks and priority in {'P0','P1','P2'} and milestone in {f'M{i}' for i in range(7)}
-    assert title and acceptance and status in {'DONE','OPEN','BLOCKED'}
+    assert title and acceptance and status in {'DONE','OPEN','BLOCKED','PARTIAL'}
     tasks[key] = [] if deps == '-' else deps.split(',')
 assert len(tasks) >= 30
 def visit(key, path):
