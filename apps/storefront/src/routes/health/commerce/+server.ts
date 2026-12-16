@@ -1,4 +1,4 @@
-import { env } from '$env/dynamic/private';
+import { env } from 'node:process';
 
 // Fixed, server-configured Store API target; never proxy arbitrary user URLs or auth headers.
 export async function GET() {

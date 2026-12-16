@@ -65,22 +65,17 @@ const calculated=visible.variants[0].calculated_price;
 assert.equal(calculated.currency_code,'rub');
 assert.equal(rubToMinor(String(calculated.calculated_amount)),399999);
 console.log('PASS published-only Store API and RUB major/minor boundary');
-const location=(await admin('/admin/stock-locations',{name:'CI '+suffix})).stock_location;
-const item=(await admin('/admin/inventory-items',{sku:'CI-'+suffix,location_levels:[{location_id:location.id,stocked_quantity:1}]})).inventory_item;
-const reserve={inventory_item_id:item.id,location_id:location.id,quantity:1};
-const results=await Promise.all([a,b].map(origin=>request(origin,'/admin/reservations',{method:'POST',token:staff,body:reserve,expected:[200,400,403,409,422]})));
-assert.equal(results.filter(r=>r.status===200).length,1,'exactly one reservation succeeds');
-const reservations=await admin('/admin/reservations?inventory_item_id='+item.id);
-assert.equal(reservations.count,1);
-const levels=await admin('/admin/inventory-items/'+item.id+'/location-levels');
-assert.equal(levels.inventory_levels.length,1);
-assert.equal(String(levels.inventory_levels[0].stocked_quantity),'1');
-assert.equal(String(levels.inventory_levels[0].reserved_quantity),'1');
-console.log('PASS two-server last-unit reservation race');
+// Manual availability replaces last-unit reservation. Assert untracked variants and cross-worker visibility of persisted data.
+const secondWorker=(await request(b,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
+assert.ok(secondWorker.some(p=>p.id===product.id));
+assert.ok(!secondWorker.some(p=>p.id===draft.id));
+const stored=(await admin('/admin/products/'+product.id+'?fields=id,*variants')).product;
+assert.equal(stored.variants[0].manage_inventory,false);
+console.log('PASS cross-worker catalog persistence and untracked variant (not Redis lock contention proof)');
 const storefront=spawn(process.execPath,['build'],{
   cwd:new URL('../../storefront/',import.meta.url),
   env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key},
-  stdio:'ignore'
+  stdio:['ignore','inherit','inherit']
 });
 try {
   let passed=false;

@@ -6,7 +6,7 @@ Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP
 | F-01 | P0 | M0 | - | Source and preflight | Both sites reviewed, source rules separated, initial files preserved | DONE |
 | F-02 | P0 | M0 | F-01 | Design, product, ADR, model and backlog | Docs cover scope, risks, flows and DAG | DONE |
 | F-03 | P0 | M0 | F-02 | Runnable scaffold and baseline CI | Pinned lockfile, clean install/check/build, exact commit CI green | DONE |
-| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, manual availability enforcement and adapter feasibility proven | OPEN |
+| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, manual availability enforcement and adapter feasibility proven | PARTIAL |
 | F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, customer magic-link feasibility and replay/expiry protection, staff recovery, rate limits, denied cross-role calls, audited mutations | OPEN |
 | F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | OPEN |
 | D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | OPEN |

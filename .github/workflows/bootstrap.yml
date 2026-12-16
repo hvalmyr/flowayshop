@@ -95,8 +95,8 @@ jobs:
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
           done
       - run: npm ci --no-audit --no-fund
-      - name: RUB contract tests
-        run: node --test tests/rub.test.mjs
+      - name: RUB and availability contract tests
+        run: node --test tests/rub.test.mjs tests/availability.test.mjs
       - name: Commerce TypeScript check
         run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate
@@ -124,7 +124,7 @@ jobs:
           echo '06b8b899aacca24cdc2fca1398eb4df02a092f94d71dce564ae3b4fc3a85f808  package-lock.json' | sha256sum --check
           npm ci --no-audit --no-fund
           npm run build
-      - name: Core HTTP and reservation probe
+      - name: Core HTTP and manual availability probe
         run: |
           set -euo pipefail
           export FLOWAY_TEST_PASSWORD="$(openssl rand -hex 32)"
