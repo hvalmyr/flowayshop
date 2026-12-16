@@ -61,7 +61,7 @@ const child=(await admin('/admin/product-categories',{name:'Child '+suffix,handl
 const other=(await admin('/admin/product-categories',{name:'Disabled '+suffix,handle:'disabled-'+suffix,is_active:false,is_internal:false})).product_category;
 const productBody = (status, visible=true, categoryId=child.id, label=status) => ({
   title:'Fixture '+suffix+' '+label,status,handle:suffix+'-'+label,
-  metadata:{floway_visible:visible},categories:[{id:categoryId}],
+  metadata:{floway_visible:visible,floway_details:{composition:'Ель, хлопок',unit:'шт.',stemCount:5},private_fixture:'not public'},categories:[{id:categoryId}],
   options:[{title:'Default',values:['Default']}],
   variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:[{currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))}]}],
   sales_channels:[{id:channel.id}]
@@ -74,6 +74,16 @@ assert.ok(product.id && draft.id && hidden.id && unavailable.id);
 const queried=(await request(a,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
 const visible=queried.find(p=>p.id===product.id);
 assert.ok(visible);
+assert.deepEqual(visible.details,{composition:'Ель, хлопок',unit:'шт.',stemCount:5});
+assert.ok(!('metadata' in visible));
+const detailBefore=(await request(a,'/store/products/'+product.id+'?fields=id,metadata',{key})).data.product;
+assert.deepEqual(detailBefore.details,visible.details);
+assert.ok(!('metadata' in detailBefore));
+await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,body:{metadata:{floway_details:{composition:' ',unit:'шт.'}}},expected:[400]});
+await admin('/admin/products/'+product.id,{metadata:{floway_visible:true,floway_details:{composition:'Хвоя',unit:'пачка',stemCount:10}}});
+const detailAfter=(await request(b,'/store/products/'+product.id+'?fields=id',{key})).data.product;
+assert.deepEqual(detailAfter.details,{composition:'Хвоя',unit:'пачка',stemCount:10});
+console.log('PASS product details persistence, validation and private metadata projection');
 for(const denied of [draft,hidden,unavailable]) {
   assert.ok(!queried.some(p=>p.id===denied.id));
   await request(a,'/store/products/'+denied.id+'?fields=id',{key,expected:[404]});

@@ -17,3 +17,10 @@ export function parseProductDetails(value:unknown):ProductDetails {
     ...(v.stemLengthCm===undefined?{}:{stemLengthCm:positive(v.stemLengthCm,1000)}),
     ...(v.oldPriceMinor===undefined?{}:{oldPriceMinor:positive(v.oldPriceMinor,Number.MAX_SAFE_INTEGER)})});
 }
+
+// Native Medusa product metadata is private except for this validated projection.
+export function readProductDetails(metadata: unknown): ProductDetails | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  try { return parseProductDetails((metadata as Record<string,unknown>).floway_details); }
+  catch { return null; }
+}

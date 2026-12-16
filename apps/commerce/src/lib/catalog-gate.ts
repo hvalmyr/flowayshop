@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from '@medusajs/framework/http';
 import { ContainerRegistrationKeys } from '@medusajs/framework/utils';
 import { availabilityPolicy } from './availability';
+import { readProductDetails } from './product-details';
 
 type Category = { id: string; parent_category_id: string | null; is_active: boolean; is_internal: boolean };
 type Product = { id: string; status: string; metadata: Record<string, unknown> | null; categories: { id: string }[] | null };
@@ -27,7 +28,7 @@ async function snapshot(req: MedusaRequest, products: boolean) {
   });
   const rows = p.data as unknown as Product[];
   if (rows.length > limit || (p.metadata?.count ?? 0) > limit) throw new Error('Catalog policy capacity exceeded');
-  return rows.filter(p => policy.visible({
+  return rows.filter(p => readProductDetails(p.metadata) !== null && policy.visible({
     status:p.status, visible:p.metadata?.floway_visible === true,
     categoryIds:(p.categories ?? []).map(c => c.id)
   })).map(p => p.id);
@@ -63,6 +64,24 @@ export function catalogGate(products: boolean, detail: boolean) {
     const allowed = await snapshot(req, products);
     const ids = narrowIds(allowed, req.filterableFields?.id);
     narrowFields(req, products ? productFields : categoryFields);
+    if (products) {
+      // Read private metadata internally; expose only the typed projection.
+      req.queryConfig.fields.push('metadata');
+      const originalJson = res.json.bind(res);
+      const project = (row: unknown) => {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+        const { metadata, ...rest } = row as Record<string, unknown>;
+        return { ...rest, details: readProductDetails(metadata) };
+      };
+      res.json = ((body: unknown) => {
+        if (body && typeof body === 'object' && !Array.isArray(body)) {
+          const value = body as Record<string, unknown>;
+          if (Array.isArray(value.products)) body = { ...value, products: value.products.map(project) };
+          else if (value.product) body = { ...value, product: project(value.product) };
+        }
+        return originalJson(body);
+      }) as typeof res.json;
+    }
     if (detail) {
       if (!ids.includes(req.params.id)) { res.status(404).json({message:'Not found'}); return; }
       req.filterableFields = {...req.filterableFields, id:req.params.id};

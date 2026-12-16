@@ -37,3 +37,6 @@ Exact candidate fc7885069fda221aae69555146677e6ae24c7ae1: Push Foundation 498744
 
 ## F-04 product details candidate
 5f76c48ff413911a5df974ce9f7406df7416a207: push Foundation 49876323408 and Core 49876323601 passed; PR Foundation 49876335880 passed; PR Core 49876335794 was running at inspection. Added strict typed product composition/unit/optional stem and old price validator and four CI tests. Not yet wired to native admin writes or public projection; not a completed catalog persistence or payment-intent proof. F-04 PARTIAL.
+
+## F-04 native product details integration candidate
+Baseline 018ead64b4844f3eb06f27817237e9e2edfb1a4c: four completed successful runs (push 49876815427 / 49876815438, PR 49876828042 / 49876828045). Candidate adds validation of floway_details on native product create/update, requires valid details for public availability, projects only validated details in Store API, and extends two-worker HTTP probe for persistence, invalid update and metadata isolation. Pending exact CI; native batch/import paths, concurrent publication/intent boundary and payment runtime compatibility remain unproven. F-04 PARTIAL; F-05/F-06 OPEN. No merge or M2.
