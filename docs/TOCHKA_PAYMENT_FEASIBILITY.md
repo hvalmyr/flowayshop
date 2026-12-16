@@ -1,5 +1,5 @@
 # Tochka Bank — M1 payment contract feasibility
-Owner-selected provider, 2026-12-16. Documentary compatibility only; no live requests, merchant credentials, or completed payment integration.
+Owner-selected provider, 2026-12-16. M1 technical compatibility verified: native Medusa synthetic adapter and actual official static sandbox shapes. No live requests, merchant credentials, or completed payment integration. Historical proposed mapping and candidate notes below are superseded by the verified result at the end.
 ## Medusa 2.24.0 mapping (proposed)
 | Medusa contract | Tochka operation / local rule |
 |---|---|
@@ -33,3 +33,6 @@ RS256 notice candidate: `src/lib/tochka-contract.ts` (re-exported by `tochka-web
 
 ## Runtime adapter feasibility candidate
 `tochka-feasibility` implements the Medusa AbstractPaymentProvider contract and is registered only during an explicit isolated CI exec. A native payment collection/session uses a synthetic create/info transport, exact RUB and the same bank contract parsers; pending authorization creates no Payment. Capture, cancel, delete, update, refund and webhook settlement are denied. No real bank request from the adapter; this is M1 compatibility evidence, not C-04. The separate static sandbox workflow now obtains the Russian Trusted root/intermediate only from the official links documented at https://developers.tochka.com/docs/tochka-api/certificate and scopes additional trust to the disposable test process; no system CA changes or TLS bypass. Exact CI required. Static sandbox cannot prove actual payment or refund transitions. Live merchant configuration, fiscalization, refund and reconciliation are C-04/Q-03 gates.
+
+## Verified M1 result
+Exact runtime 4835e82083b4e7d7e3f3b17716b775a92bd42af2: synthetic native adapter passed Push/PR Core 49887133163 / 49887150567. Actual static bank sandbox 49887133238 (job 153737996051) passed verified root/intermediate and create/info response shapes. Earlier TLS failures were resolved with official CA chain and normalized PEM, scoped to test process; no insecure flag or system trust change. F-04 feasibility satisfied. Full C-04 and Q-03 requirements remain open. Independent HIGH-review pending.
