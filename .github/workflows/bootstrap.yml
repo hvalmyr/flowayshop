@@ -93,7 +93,7 @@ jobs:
       - name: Ephemeral session secrets
         run: |
           set +x
-          for key in JWT_SECRET COOKIE_SECRET; do
+          for key in JWT_SECRET COOKIE_SECRET MFA_ENCRYPTION_KEY; do
             value="$(openssl rand -hex 32)"
             echo "::add-mask::$value"
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
@@ -177,6 +177,7 @@ jobs:
           echo "::add-mask::$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e reader@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e recovery@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa exec ./src/scripts/seed-staff-fixture.ts
           for port in 9000 9001; do
             if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then echo 'Unexpected previous Commerce server'; exit 1; fi
@@ -194,6 +195,7 @@ jobs:
             curl -fsS "http://127.0.0.1:$port/health" >/dev/null
           done
           node tests/core-probe.mjs
+          node tests/staff-recovery-probe.mjs
           if ! node tests/customer-http-probe.mjs; then
             grep -h 'FLOWAY_MAIL_FIXTURE' /tmp/floway-core-a.log /tmp/floway-core-b.log || true
             exit 1

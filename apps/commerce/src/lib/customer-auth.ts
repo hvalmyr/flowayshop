@@ -37,7 +37,7 @@ export async function rateLimit(db:Database,key:string,limit:number):Promise<boo
   return result[0].count<=limit;
 }
 export function fixtureMailEnabled():boolean {
-  return process.env.CI==='true' && process.env.NODE_ENV!=='production' && Boolean(process.env.FLOWAY_TEST_MAIL_DIR);
+  return process.env.CI==='true' && process.env.PAYMENT_MODE==='disabled' && process.env.NODE_ENV!=='production' && Boolean(process.env.FLOWAY_TEST_MAIL_DIR);
 }
 export async function issueLink(db:Database,email:string,registration:Registration|null):Promise<void>{
   if(!fixtureMailEnabled()) throw new Error('No approved email transport');

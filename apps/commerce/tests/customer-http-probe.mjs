@@ -26,7 +26,9 @@ const raced=await Promise.all([request(a,'consume',{token}),request(b,'consume',
 assert.deepEqual(raced.map(r=>r.status).sort(),[200,401]);
 const ok=raced.find(r=>r.status===200);assert.ok(ok.cookie.includes('HttpOnly')&&ok.cookie.includes('Secure')&&ok.cookie.includes('SameSite=Lax'));
 const cookie=ok.cookie.split(';')[0];
-assert.equal((await request(b,'me',undefined,cookie)).data.account.email,email);
+const me=await request(b,'me',undefined,cookie);
+assert.equal(me.data.account.email,email);assert.match(me.data.customerId,/^cus_/);assert.equal(me.data.customerId,ok.data.customerId);
+const adminDenied=await fetch(a+'/admin/products',{headers:{cookie}});assert.ok([401,403].includes(adminDenied.status));
 assert.equal((await request(b,'me')).status,401);
 assert.equal((await request(b,'logout',{},cookie)).status,403);
 assert.equal((await request(b,'logout',{},cookie,ok.data.csrf,'https://evil.example.invalid')).status,403);
@@ -35,4 +37,7 @@ assert.equal((await request(a,'me',undefined,cookie)).status,401);
 assert.equal((await request(a,'consume',{token})).status,401);
 for(let i=0;i<5;i++)assert.equal((await request(i%2?a:b,'request',{email})).status,202);
 assert.ok((await mailTokens(email)).length<=3);
+const nextToken=(await mailTokens(email)).find(t=>t!==token);assert.ok(nextToken);
+const relogin=await request(a,'consume',{token:nextToken});assert.equal(relogin.status,200);assert.equal(relogin.data.customerId,me.data.customerId);
+console.log('PASS stable native customer association, no staff access via buyer cookie');
 console.log('PASS two-worker magic-link registration, atomic replay rejection, secure session, CSRF, revocation and distributed rate limiting');

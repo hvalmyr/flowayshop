@@ -100,3 +100,13 @@ export async function retryAsset(db:Database,id:string,owner:string):Promise<boo
     return true;
   });
 }
+
+// Single bounded query for the Store projection; native arbitrary URLs are never public.
+export async function galleriesForProducts(db:Database,ids:string[]):Promise<Map<string,string[]>>{
+  if(!ids.length)return new Map();
+  const result=await db('floway_core.product_asset as pa').join('floway_core.asset as a','a.id','pa.asset_id')
+    .whereIn('pa.product_id',ids).where('a.state','ready').select('pa.product_id','pa.asset_id').orderBy('pa.rank','asc');
+  const out=new Map<string,string[]>();
+  for(const row of result){const id=String(row.product_id),list=out.get(id)??[];list.push(String(row.asset_id));out.set(id,list);}
+  return out;
+}

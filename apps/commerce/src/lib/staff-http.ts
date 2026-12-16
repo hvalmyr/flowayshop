@@ -1,3 +1,5 @@
+import type {IAuthModuleService} from '@medusajs/framework/types';
+import {Modules} from '@medusajs/framework/utils';
 import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNextFunction } from '@medusajs/framework/http';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {beginNativeMutation,finishNativeMutation,proveAvailable} from './catalog-boundary';
@@ -13,10 +15,20 @@ export async function staffBoundary(req:MedusaRequest,res:MedusaResponse,next:Me
   res.setHeader('Cache-Control','no-store');
   const auth=(req as AuthenticatedMedusaRequest).auth_context;
   if(!auth||auth.actor_type!=='user'||!auth.actor_id){res.status(401).json({message:'Unauthorized'});return;}
-  // Native authenticate checks MFA on enrolled users. Explicitly require enrollment
-  // outside disposable CI; actual provisioning/recovery remains a separate gate.
-  if(!(process.env.CI==='true'&&process.env.PAYMENT_MODE==='disabled'&&process.env.NODE_ENV!=='production')){
-    if(!auth.mfa_enabled||!auth.mfa_challenge_completed_at){res.status(403).json({message:'MFA required'});return;}
+  // No CI bypass: require current enrollment and a completed native challenge.
+  if(!auth.mfa_enabled||!auth.mfa_challenge_completed_at||auth.auth_provider!=='emailpass'){
+    res.status(403).json({message:'MFA required'});return;
+  }
+  const service=req.scope.resolve<IAuthModuleService>(Modules.AUTH);
+  const identity=await service.retrieveAuthIdentity(auth.auth_identity_id);
+  if(identity.app_metadata?.user_id!==auth.actor_id){res.status(401).json({message:'Unauthorized'});return;}
+  const factors=await service.listAuthMfa({auth_identity_id:auth.auth_identity_id,status:'enabled'},{select:['id']});
+  if(!factors.length){res.status(403).json({message:'MFA required'});return;}
+  const [provider]=await service.listProviderIdentities({auth_identity_id:auth.auth_identity_id,provider:'emailpass'},{take:1});
+  if(!provider){res.status(401).json({message:'Unauthorized'});return;}
+  const updated=await service.getCredentialsUpdatedAt('emailpass',provider);
+  if(updated&&(typeof auth.iat!=='number'||auth.iat<=Math.floor(new Date(updated).getTime()/1000))){
+    res.status(401).json({message:'Credentials changed'});return;
   }
   const [assignment]=await rows<{role:StaffRole}>(flowayDb(req.scope),'select role from floway_core.staff_role where actor_id=? and active=true',[auth.actor_id]);
   const path=pathOf(req);

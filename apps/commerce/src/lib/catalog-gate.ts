@@ -1,6 +1,8 @@
 import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from '@medusajs/framework/http';
 import { ContainerRegistrationKeys } from '@medusajs/framework/utils';
 import { availabilityPolicy } from './availability';
+import {flowayDb} from './floway-db';
+import {galleriesForProducts} from './core-assets';
 import { readProductDetails } from './product-details';
 
 type Category = { id: string; parent_category_id: string | null; is_active: boolean; is_internal: boolean };
@@ -67,11 +69,13 @@ export function catalogGate(products: boolean, detail: boolean) {
     if (products) {
       // Read private metadata internally; expose only the typed projection.
       req.queryConfig.fields.push('metadata');
+      const galleries=await galleriesForProducts(flowayDb(req.scope),ids);
       const originalJson = res.json.bind(res);
       const project = (row: unknown) => {
         if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
-        const { metadata, ...rest } = row as Record<string, unknown>;
-        return { ...rest, details: readProductDetails(metadata) };
+        const { metadata,images:_nativeImages,thumbnail:_nativeThumbnail,...rest } = row as Record<string, unknown>;
+        const images=(galleries.get(String(rest.id))??[]).map((id,rank)=>({id,rank,url:'/floway/images/'+id}));
+        return { ...rest, details: readProductDetails(metadata),images,thumbnail:images[0]?.url??null };
       };
       res.json = ((body: unknown) => {
         if (body && typeof body === 'object' && !Array.isArray(body)) {
@@ -102,6 +106,6 @@ export function storeM1Boundary(req: MedusaRequest, res: MedusaResponse, next: M
   const path = req.originalUrl.split('?')[0];
   const method = req.method;
   if (method === 'GET' && /^\/store\/(products|product-categories)(\/[A-Za-z0-9_-]+)?\/?$/.test(path)) { next(); return; }
-  if (process.env.CI === 'true' && ((method === 'POST' && path === '/store/customers') || (method === 'GET' && path === '/store/customers/me'))) { next(); return; }
+
   res.status(404).json({message:'Not found'});
 }

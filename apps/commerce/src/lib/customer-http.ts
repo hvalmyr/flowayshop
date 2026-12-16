@@ -1,4 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from '@medusajs/framework/http';
+import {ensureCustomer} from './customer-link';
 import { flowayDb } from './floway-db';
 import { csrfFor, exchangeLink, fixtureMailEnabled, issueLink, parseEmail, parseRegistration, rateLimit, revokeSession, sessionAccount, validCsrf } from './customer-auth';
 const cookieName='__Host-floway_session';
@@ -47,14 +48,20 @@ export async function consumeLink(req:MedusaRequest,res:MedusaResponse){
   if(!await rateLimit(db,'exchange-global',240)){res.status(429).json({message:'Try again later'});return;}
   const result=await exchangeLink(db,body(req).token,sessionCookie(req));
   if(!result){res.status(401).json({message:'Invalid or expired link'});return;}
+  let customerId:string;
+  try{customerId=await ensureCustomer(req.scope,result.account);}
+  catch{await revokeSession(db,result.session);res.status(409).json({message:'Account association unavailable'});return;}
   setSession(res,result.session,86400);
-  res.json({account:result.account,csrf:csrfFor(result.session)});
+  res.json({account:result.account,customerId,csrf:csrfFor(result.session)});
 }
 export async function getMe(req:MedusaRequest,res:MedusaResponse){
   if(!prepare(req,res,false))return;
   const session=sessionCookie(req),account=await sessionAccount(flowayDb(req.scope),session);
   if(!account){res.status(401).json({message:'Unauthorized'});return;}
-  res.json({account,csrf:csrfFor(session)});
+  let customerId:string;
+  try{customerId=await ensureCustomer(req.scope,account);}
+  catch{res.status(409).json({message:'Account association unavailable'});return;}
+  res.json({account,customerId,csrf:csrfFor(session)});
 }
 export async function logout(req:MedusaRequest,res:MedusaResponse){
   if(!prepare(req,res,true))return;
