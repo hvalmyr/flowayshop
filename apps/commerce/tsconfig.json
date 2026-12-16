@@ -23,5 +23,8 @@
     "node_modules",
     ".medusa/server",
     ".medusa/admin"
-  ]
+  ],
+  "ts-node": {
+    "swc": true
+  }
 }

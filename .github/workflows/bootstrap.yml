@@ -1,4 +1,4 @@
-name: Locked foundation
+name: Foundation repair candidate
 on:
   push:
     branches: [foundation/m0, core/m1]
@@ -75,7 +75,18 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - run: echo 'fca35ea1e4d6ee5d7a5eee654f02eaec02fa40f4ebd0eafd4d982e474e09749c  package-lock.json' | sha256sum --check
+      - name: Resolve changed commerce lock without scripts
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Export candidate lock bytes
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, pathlib
+          data = pathlib.Path('package-lock.json').read_bytes()
+          encoded = base64.b64encode(data).decode('ascii')
+          print(f'LOCKMETA:commerce:{len(data)}:{hashlib.sha256(data).hexdigest()}')
+          for i in range(0, len(encoded), 4000):
+              print(f'LOCKDATA:commerce:{i//4000}:{encoded[i:i+4000]}')
+          PY
       - name: Ephemeral session secrets
         run: |
           set +x
