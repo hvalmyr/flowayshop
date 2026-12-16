@@ -25,3 +25,6 @@ Owner-selected provider, 2026-12-16. Documentary compatibility only; no live req
 - https://developers.tochka.com/docs/tochka-api/opisanie-metodov/vebhuki
 - https://developers.tochka.com/docs/tochka-api/changelog
 - https://github.com/medusajs/medusa/tree/v2.24.0
+
+## Executable contract candidate
+`src/lib/tochka-contract.ts` and `tests/tochka-contract.test.mjs` cover one-stage link creation shape, decimal amounts, canonical operation identity/merchant/customer/order matching and conservative approval classification. The result is not a settlement authorization; currency/account verification, exact raw numeric parsing, webhook signatures, refunds, durable idempotency, fiscalization and lifecycle remain open. The canonical GET schema does not expose a currency field; confirm RUB account/merchant configuration rather than inventing a field. To run a shape-only network probe in an authorized test environment: `PAYMENT_MODE=disabled FLOWAY_TOCHKA_SANDBOX_PROBE=1 node tests/tochka-sandbox-probe.mjs`. Fixed official sandbox URL and public test credentials only, no redirect, no real data, no response body logs. Static responses do not prove request correlation or settlement. Not executed yet; offline CI does not contact the bank.
