@@ -1,6 +1,6 @@
 // Disposable DB only. Exercises real Medusa HTTP APIs on two workers sharing PostgreSQL/Redis.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import { spawn,spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -142,6 +142,14 @@ console.log('PASS direct visibility, hidden parent, nested-field and unfinished-
 const uploadBytes=await sharp({create:{width:32,height:48,channels:3,background:'#24553a'}}).jpeg().withMetadata().toBuffer();
 const upload=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data;
 assert.equal(upload.state,'staged');
+const actorId=JSON.parse(Buffer.from(staff.split('.')[1],'base64url').toString('utf8')).actor_id;
+assert.equal(typeof actorId,'string');
+const digest=x=>createHash('sha256').update(x).digest('hex');
+const originalKey='original/'+digest(actorId)+'/'+digest(uploadBytes);
+const unauthenticatedObject=await fetch('http://127.0.0.1:8333/floway-m1/'+originalKey,{signal:AbortSignal.timeout(10000)});
+assert.ok([401,403].includes(unauthenticatedObject.status),'S3 must deny anonymous access to original');
+await request(a,'/floway/staff/assets/'+upload.id+'/retry',{method:'POST',token:staff,body:{},expected:[409]});
+await request(a,'/floway/staff/assets/'+upload.id+'/retry',{method:'POST',token:reader,body:{},expected:[403]});
 assert.equal((await request(b,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data.id,upload.id);
 await request(a,'/floway/staff/assets',{method:'POST',token:reader,body:{data:uploadBytes.toString('base64')},expected:[403]});
 await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:Buffer.from('<svg>malicious</svg>').toString('base64')},expected:[400]});
@@ -163,6 +171,32 @@ await admin('/admin/product-categories/'+root.id,{is_active:false});
 await request(a,'/floway/images/'+upload.id,{expected:[404]});
 await admin('/admin/product-categories/'+root.id,{is_active:true});
 console.log('PASS private S3 asset quarantine, duplicate upload, real worker crash/restart, gallery and visibility-gated derivative');
+// Exhaust a separate asset through real isolated worker crashes, then requeue
+// exactly once through the authorized API and process via the continuous worker.
+const retryBytes=await sharp({create:{width:12,height:16,channels:3,background:'#345645'}}).png().toBuffer();
+const retry=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:retryBytes.toString('base64')},expected:[202]})).data;
+for(let attempt=1;attempt<=3;attempt++){
+  const failure=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_CI_CRASH_ASSET:'1'},stdio:'inherit',timeout:45000});
+  assert.equal(failure.status,17);await sleep(2500);
+}
+const sweep=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});
+assert.equal(sweep.status,0);
+const exhausted=(await request(a,'/floway/staff/assets/'+retry.id,{token:staff})).data;
+assert.equal(exhausted.state,'failed');assert.equal(exhausted.job.state,'dead');assert.equal(exhausted.job.attempts,3);
+const retried=await Promise.all([request(a,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[202,409]}),request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[202,409]})]);
+assert.deepEqual(retried.map(r=>r.status).sort(),[202,409]);
+const running=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
+try{
+  let ready=false;
+  for(let i=0;i<30;i++){
+    const status=(await request(b,'/floway/staff/assets/'+retry.id,{token:staff})).data;
+    if(status.state==='ready'){assert.equal(status.job.attempts,1);ready=true;break;}
+    assert.equal(running.exitCode,null);await sleep(1000);
+  }
+  assert.ok(ready,'Continuous worker must process manually retried asset');
+}finally{try{process.kill(-running.pid,'SIGTERM');}catch{}}
+await request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[409]});
+console.log('PASS anonymous S3 denial, exhausted lease observability, concurrent authorized retry and continuous worker');
 const calculated=visible.variants[0].calculated_price;
 assert.equal(calculated.currency_code,'rub');
 assert.equal(rubToMinor(String(calculated.calculated_amount)),399999);

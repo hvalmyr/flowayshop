@@ -76,3 +76,27 @@ export async function findPublicAsset(db:Database,id:string,visibleIds:readonly 
   const links=await rows<{product_id:string}>(db,'select product_id from floway_core.product_asset where asset_id=?',[id]);
   const visible=new Set(visibleIds);return links.some(l=>visible.has(l.product_id))?asset:null;
 }
+
+export type AssetStatus={id:string;state:Asset['state'];job:{state:string;attempts:number;maxAttempts:number;error:string|null}};
+export async function inspectAsset(db:Database,id:string,owner:string):Promise<AssetStatus|null>{
+  const [a]=await rows<{id:string;state:Asset['state'];job_state:string;attempts:number;max_attempts:number;last_error:string|null}>(db,
+    `select a.id,a.state,j.state as job_state,j.attempts,j.max_attempts,j.last_error
+      from floway_core.asset a join floway_core.job j on j.kind='asset' and j.dedup_key=a.id::text
+      where a.id=? and a.owner=?`,[id,owner]);
+  if(!a)return null;
+  return {id:a.id,state:a.state==='staged'&&a.job_state==='dead'?'failed':a.state,job:{state:a.job_state,attempts:a.attempts,maxAttempts:a.max_attempts,error:a.last_error}};
+}
+// Only exhausted transient work can be retried. Invalid decoded content is terminal
+// (job done, asset failed). Same durable job, object keys and dedup identity.
+export async function retryAsset(db:Database,id:string,owner:string):Promise<boolean>{
+  return db.transaction(async trx=>{
+    const changed=await rows<{id:string}>(trx,`update floway_core.job j set state='queued',attempts=0,available_at=now(),lease_until=null,fence=null,last_error=null
+      where j.kind='asset' and j.dedup_key=? and j.state='dead' and j.last_error in ('handler_failed','lease_expired')
+      and exists(select 1 from floway_core.asset a where a.id=? and a.owner=? and a.state in ('staged','failed')) returning j.id`,[id,id,owner]);
+    if(!changed.length)return false;
+    await trx.raw("update floway_core.asset set state='staged' where id=? and owner=?",[id,owner]);
+    await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,?,'success',?::jsonb)",
+      [randomUUID(),owner,'asset.retry',id,JSON.stringify({jobId:changed[0].id})]);
+    return true;
+  });
+}

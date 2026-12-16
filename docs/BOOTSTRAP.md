@@ -22,3 +22,5 @@ Current commerce lock SHA256 77ac17e46c8423b58a3c09432bf49427adfff64b11a87bd1fb9
 
 ### M1 settings and payment probe
 Staff settings support season, contacts, delivery_payment_page, delivery, pickup, promotions, banners and collections. The latter promotion/collection settings reference native entity IDs, not alternative discount or catalog engines. No live defaults are seeded. Text is plain data; downstream display must escape it. A separate CI workflow runs the static Tochka sandbox shape probe with PAYMENT_MODE=disabled and synthetic fixture identifiers only. It cannot demonstrate real settlement, identity matching or refund lifecycle.
+
+Local asset processing: run `npm exec -- medusa exec ./src/scripts/asset-worker.ts` to process at most one claim or set FLOWAY_ASSET_WORKER_MODE=continuous for a polling worker (SIGINT/SIGTERM stop after current claim). Owner-only asset status exposes safe queue state/attempts, and POST /floway/staff/assets/:id/retry requeues exhausted transient work with the same dedup identity. Invalid file contents are terminal. This is a local M1 worker, not a production deployment or retention policy.

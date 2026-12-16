@@ -6,6 +6,7 @@ const setup=/^\/admin\/(?:sales-channels|regions|api-keys)$/;
 const channels=/^\/admin\/api-keys\/[A-Za-z0-9_-]+\/sales-channels$/;
 const settings=/^\/floway\/staff\/settings\/(?:season|contacts|delivery_payment_page|delivery|pickup|promotions|banners|collections)$/;
 export function permitted(role:StaffRole,method:string,path:string):boolean{
+  if(/^\/floway\/staff\/assets\/[a-f0-9-]{36}\/retry$/.test(path))return role==='owner'&&method==='POST';
   if(path==='/floway/staff/assets')return role==='owner'&&method==='POST';
   if(/^\/floway\/staff\/assets\/[a-f0-9-]{36}$/.test(path))return role==='owner'&&method==='GET';
   if(/^\/floway\/staff\/assets\/product\/prod_[A-Za-z0-9]+$/.test(path))return role==='owner'&&method==='POST';

@@ -1,9 +1,8 @@
 import type { MedusaRequest,MedusaResponse,AuthenticatedMedusaRequest } from '@medusajs/framework/http';
 import {ContainerRegistrationKeys} from '@medusajs/framework/utils';
-import {flowayDb,rows} from './floway-db';
-import {stageAsset,assetId,orderedAssets,replaceAssets,findPublicAsset} from './core-assets';
-import type {Asset} from './core-assets';
-import {decodeUpload,InvalidImage} from './image-codec';
+import {flowayDb} from './floway-db';
+import {stageAsset,assetId,orderedAssets,replaceAssets,findPublicAsset,inspectAsset,retryAsset} from './core-assets';
+import {decodeUpload} from './image-codec';
 import {localS3} from './asset-store';
 import {rateLimit} from './customer-auth';
 import {snapshot} from './catalog-gate';
@@ -20,9 +19,16 @@ export async function uploadAsset(req:MedusaRequest,res:MedusaResponse){
 }
 export async function assetStatus(req:MedusaRequest,res:MedusaResponse){
   if(!assetId(req.params.id)){res.status(404).json({message:'Not found'});return;}
-  const [asset]=await rows<Asset>(flowayDb(req.scope),'select * from floway_core.asset where id=? and owner=?',[req.params.id,actor(req)]);
+  const asset=await inspectAsset(flowayDb(req.scope),req.params.id,actor(req));
   if(!asset){res.status(404).json({message:'Not found'});return;}
-  res.json({id:asset.id,state:asset.state});
+  res.json(asset);
+}
+export async function retryFailedAsset(req:MedusaRequest,res:MedusaResponse){
+  const id=req.params.id,owner=actor(req),db=flowayDb(req.scope);
+  if(!assetId(id)||!await inspectAsset(db,id,owner)){res.status(404).json({message:'Not found'});return;}
+  if(!await rateLimit(db,'asset-retry:'+owner,10)){res.status(429).json({message:'Try again later'});return;}
+  if(!await retryAsset(db,id,owner)){res.status(409).json({message:'Asset is not retryable'});return;}
+  res.status(202).json(await inspectAsset(db,id,owner));
 }
 export async function updateGallery(req:MedusaRequest,res:MedusaResponse){
   const id=req.params.id,ids=(req.body as Record<string,unknown>|undefined)?.ids;
