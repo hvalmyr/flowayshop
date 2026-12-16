@@ -122,6 +122,19 @@ jobs:
           test -s /tmp/floway-medusa-health
           status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:9000/admin/products)"
           test "$status" = 401
+      - name: Redis two-process mutual exclusion
+        run: |
+          set -euo pipefail
+          export FLOWAY_LOCK_PROBE_DIR="$(mktemp -d)"
+          FLOWAY_LOCK_PROBE_WORKER=a npm exec -- medusa exec ./src/scripts/probe-lock.ts &
+          a=$!
+          FLOWAY_LOCK_PROBE_WORKER=b npm exec -- medusa exec ./src/scripts/probe-lock.ts &
+          b=$!
+          trap 'kill "$a" "$b" 2>/dev/null || true; rm -rf "$FLOWAY_LOCK_PROBE_DIR"' EXIT
+          wait "$a"
+          wait "$b"
+          test -f "$FLOWAY_LOCK_PROBE_DIR/done-a"
+          test -f "$FLOWAY_LOCK_PROBE_DIR/done-b"
       - name: Build storefront for cross-service probe
         working-directory: apps/storefront
         run: |
