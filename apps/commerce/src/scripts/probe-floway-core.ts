@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { flowayDb, rows } from '../lib/floway-db';
-import {beginNativeMutation,finishNativeMutation,proveAvailable} from '../lib/catalog-boundary';
+import {beginNativeMutation,finishNativeMutation,proveAvailable,catalogReadVersion,catalogReadCurrent,galleryMutation} from '../lib/catalog-boundary';
 import { enqueueJob,claimJob,finishJob } from '../lib/core-jobs';
 import { parseSetting,readSetting,writeSetting } from '../lib/core-settings';
 import { issueLink,exchangeLink,sessionAccount,digest } from '../lib/customer-auth';
@@ -64,4 +64,30 @@ export default async function probe({container}:ExecArgs){
   assert.equal((await proveAvailable(db,'prod_fixture',async()=>[])).status,'unavailable');
   const evidence=await rows<{product_id:string}>(db,'select product_id from floway_core.availability_probe where product_id=?',['prod_fixture']);assert.ok(evidence.length>=1);
   console.log('PASS transactional catalog evidence boundary, concurrent writer exclusion, durable pending gate and immutable evidence');
+  const stable=await catalogReadVersion(db);assert.notEqual(stable,null);
+  assert.equal(await catalogReadCurrent(db,stable!),true);
+  const write=await beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',[],true);assert.ok(write);
+  assert.equal(await catalogReadCurrent(db,stable!),false);
+  await assert.rejects(galleryMutation(db,async()=>null));
+  await finishNativeMutation(db,write,400,null,true);
+  assert.notEqual(await catalogReadVersion(db),null);
+  assert.equal(await catalogReadCurrent(db,stable!),false);
+  const galleryVersion=await catalogReadVersion(db);assert.notEqual(galleryVersion,null);
+  await galleryMutation(db,async()=>null);
+  assert.equal(await catalogReadCurrent(db,galleryVersion!),false);
+  const uncertain=await beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',[],true);assert.ok(uncertain);
+  await finishNativeMutation(db,uncertain,500,null);
+  assert.equal(await catalogReadVersion(db),null);
+  assert.equal((await proveAvailable(db,'prod_fixture',async()=>['prod_fixture'])).status,'busy');
+  assert.equal(await beginNativeMutation(db,'ci-staff-b','products.write','prod_fixture',[],true),null);
+  const [record]=await rows<{result:string}>(db,'select result from floway_core.audit where id=?',[uncertain.id]);
+  assert.equal(record.result,'failed_or_unknown');
+  // Disposable fixture teardown only: this synthetic mutation performed no native work.
+  // Production reconciliation must verify the native result before clearing the marker.
+  await db.transaction(async trx=>{
+    await trx.raw("update floway_core.audit set result='rolled_back' where id=?",[uncertain.id]);
+    await trx.raw('update floway_core.catalog_boundary set active=null,version=version+1 where id=1 and active=?',[uncertain.id]);
+  });
+  assert.notEqual(await catalogReadVersion(db),null);
+  console.log('PASS catalog read version invalidation, gallery version, proven rollback and uncertain outcome retained');
 }

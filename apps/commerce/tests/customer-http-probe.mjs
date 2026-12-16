@@ -39,6 +39,17 @@ for(let i=0;i<5;i++)assert.equal((await request(i%2?a:b,'request',{email})).stat
 assert.ok((await mailTokens(email)).length<=3);
 const nextToken=(await mailTokens(email)).find(t=>t!==token);assert.ok(nextToken);
 const relogin=await request(a,'consume',{token:nextToken});assert.equal(relogin.status,200);assert.equal(relogin.data.customerId,me.data.customerId);
+const rotationToken=(await mailTokens(email)).find(t=>t!==token&&t!==nextToken);assert.ok(rotationToken);
+const presented=relogin.cookie.split(';')[0];
+assert.equal((await request(b,'me',undefined,presented)).status,200);
+const rotated=await request(b,'consume',{token:rotationToken},presented);
+assert.equal(rotated.status,200);assert.equal(rotated.data.customerId,me.data.customerId);
+assert.notEqual(rotated.cookie.split(';')[0],presented);
+for(const base of [a,b]){
+  assert.equal((await request(base,'me',undefined,presented)).status,401);
+  assert.equal((await request(base,'me',undefined,rotated.cookie.split(';')[0])).status,200);
+}
+console.log('PASS presented buyer session rotation and cross-worker revocation');
 const secondEmail='second-'+randomUUID()+'@example.invalid';
 assert.equal((await request(b,'request',{email:secondEmail,registration})).status,202);
 const [secondToken]=await mailTokens(secondEmail);
@@ -47,7 +58,7 @@ assert.notEqual(other.data.customerId,me.data.customerId);
 assert.notEqual(other.data.account.id,me.data.account.id);
 const otherCookie=other.cookie.split(';')[0];
 assert.equal((await request(b,'me',undefined,otherCookie)).data.account.email,secondEmail);
-assert.equal((await request(b,'me',undefined,relogin.cookie.split(';')[0])).data.account.email,email);
+assert.equal((await request(b,'me',undefined,rotated.cookie.split(';')[0])).data.account.email,email);
 assert.equal((await request(a,'request',{email:'unrelated@example.invalid',registration})).status,202);
 const [unrelatedToken]=await mailTokens('unrelated@example.invalid');
 const collision=await request(b,'consume',{token:unrelatedToken});assert.equal(collision.status,409);assert.equal(collision.cookie,null);

@@ -4,6 +4,7 @@ import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNext
 import {setTimeout as sleep} from 'node:timers/promises';
 import {beginNativeMutation,finishNativeMutation,proveAvailable} from './catalog-boundary';
 import {snapshot} from './catalog-gate';
+import {validateProductDetailsWrite} from './product-details-write';
 import { flowayDb,rows } from './floway-db';
 import { permitted } from './staff-policy';
 import type { StaffRole } from './staff-policy';
@@ -40,7 +41,13 @@ export async function staffBoundary(req:MedusaRequest,res:MedusaResponse,next:Me
   }
   if(req.method==='POST'&&path.startsWith('/admin/')){
     const parts=path.split('/'),group=parts[2];
-    const guarded=group==='products'||group==='product-categories';
+    const guarded=group==='products'||group==='product-categories'||group==='sales-channels'||group==='regions'||group==='api-keys';
+    // Reject our own validation errors before creating a pending native operation.
+    if(group==='products'){
+      let validated=false;
+      await validateProductDetailsWrite(req,res,()=>{validated=true;});
+      if(!validated)return;
+    }
     const entity=parts[3]??group;
     // Allowlisted top-level field names only, never values, nested metadata,
     // secret names, tokens, addresses or customer content.

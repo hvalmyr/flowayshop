@@ -6,6 +6,20 @@ import { parseProductDetails, readProductDetails } from './product-details';
 export async function validateProductDetailsWrite(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   const body = (req.validatedBody ?? req.body) as Record<string, unknown> | undefined;
   if (!body || typeof body !== 'object' || Array.isArray(body)) { res.status(400).json({message:'Invalid product'}); return; }
+  // A native default must not silently enable quantitative stock tracking.
+  // Reject explicit tracking; set false for each supplied variant, including
+  // omitted fields. Apply to both raw and already validated request envelopes.
+  if(body.variants!==undefined){
+    if(!Array.isArray(body.variants)||body.variants.some(v=>!v||typeof v!=='object'||Array.isArray(v)||(v.manage_inventory!==undefined&&v.manage_inventory!==false))){
+      res.status(400).json({message:'Inventory tracking is disabled'});return;
+    }
+    const normalized=body.variants.map(v=>({...v,manage_inventory:false}));
+    body.variants=normalized;
+    if(req.body&&typeof req.body==='object'&&!Array.isArray(req.body)){
+      const raw=req.body as Record<string,unknown>;
+      if(Array.isArray(raw.variants))raw.variants=raw.variants.map(v=>({...v,manage_inventory:false}));
+    }
+  }
   const metadata = body.metadata;
   let supplied = false;
   if (metadata !== undefined && metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)) {

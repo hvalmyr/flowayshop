@@ -1,5 +1,9 @@
 # M1 Core — independent HIGH-review handoff
 
+## Current remediation candidate
+Review [6379199231](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379199231): REJECT. Candidate implements a shared catalog version/active read fence, gallery version updates, native error fail-closed retention, manual inventory validation, staff revocation and buyer rotation regressions. Exact candidate CI and repeat independent review are pending. Prior evidence below is historical; no new PASS claimed.
+
+
 Date: 2026-12-16. Repository hvalmyr/flowayshop, Draft PR #2, core/m1 based on accepted Foundation 04d1088e1859af60d8654ad7f73a3d30db2e43a2. PRs #1 and #2 remain unmerged. This is implementation readiness, not independent ACCEPT. M2 remains gated.
 
 ## Exact runtime candidate and evidence

@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Database} from './floway-db';
 import {rows} from './floway-db';
+import {galleryMutation} from './catalog-boundary';
 import type {AssetStore} from './asset-store';
 import {InvalidImage,sanitizeRaster,MAX_IMAGE_BYTES} from './image-codec';
 import {enqueueJob,claimJob,finishJob} from './core-jobs';
@@ -56,9 +57,7 @@ export async function orderedAssets(db:Database,productId:string):Promise<string
 }
 export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string){
   if(ids.length>50||new Set(ids).size!==ids.length||ids.some(x=>!assetId(x)))throw new Error('Invalid gallery');
-  await db.transaction(async trx=>{
-    // Serializes edits to the same product's ordered gallery, not native product mutations.
-    await trx.raw("select pg_advisory_xact_lock(hashtext(?),3)",[productId]);
+  await galleryMutation(db,async trx=>{
     for(const id of ids){
       const [asset]=await rows<Asset>(trx,"select * from floway_core.asset where id=? and owner=? and state='ready'",[id,actor]);
       if(!asset)throw new Error('Asset unavailable');

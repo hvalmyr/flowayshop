@@ -1,6 +1,5 @@
 import { authenticate, defineMiddlewares } from '@medusajs/framework/http';
 import { catalogGate, storeM1Boundary } from '../lib/catalog-gate';
-import { validateProductDetailsWrite } from '../lib/product-details-write';
 
 import {nativeAuthGate} from '../lib/native-auth-gate';
 
@@ -14,8 +13,6 @@ export default defineMiddlewares({
     { matcher: '/floway/staff', middlewares: [authenticate('user',['bearer'],{requireMfa:true}),staffBoundary] },
     { matcher: '/auth', middlewares: [nativeAuthGate] },
     { matcher: '/auth/mfa', middlewares: [authenticate('user',['bearer'],{allowUnregistered:true,requireMfa:false})] },
-    { matcher: '/admin/products', method: ['POST'], middlewares: [validateProductDetailsWrite] },
-    { matcher: '/admin/products/:id', method: ['POST'], middlewares: [validateProductDetailsWrite] },
     { matcher: '/store', middlewares: [storeM1Boundary] },
     { matcher: '/store/products', method: ['GET'], middlewares: [catalogGate(true, false)] },
     { matcher: '/store/products/:id', method: ['GET'], middlewares: [catalogGate(true, true)] },

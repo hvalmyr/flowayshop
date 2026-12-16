@@ -2,6 +2,7 @@ import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from '@medusaj
 import { ContainerRegistrationKeys } from '@medusajs/framework/utils';
 import { availabilityPolicy } from './availability';
 import {flowayDb} from './floway-db';
+import {startCatalogRead,catalogReadCurrent} from './catalog-boundary';
 import {galleriesForProducts} from './core-assets';
 import { readProductDetails } from './product-details';
 
@@ -63,6 +64,23 @@ function narrowIds(allowed: string[], filter: unknown): string[] {
 export function catalogGate(products: boolean, detail: boolean) {
   return async (req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
+    const db=flowayDb(req.scope),version=await startCatalogRead(db);
+    if(version===null){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
+    // Native handlers serialize through res.json. Delay successful JSON until the
+    // complete projection has been checked against the initial stable version.
+    // A changed/active version discards the entire response, not just its IDs.
+    const sendJson=res.json.bind(res);
+    res.json=((body:unknown)=>{
+      if(res.statusCode>=400)return sendJson(body);
+      void catalogReadCurrent(db,version).then(current=>{
+        if(res.destroyed||res.headersSent)return;
+        if(!current){res.status(503);sendJson({message:'Catalog temporarily unavailable'});return;}
+        sendJson(body);
+      }).catch(()=>{
+        if(!res.destroyed&&!res.headersSent){res.status(503);sendJson({message:'Catalog temporarily unavailable'});}
+      });
+      return res;
+    }) as typeof res.json;
     const allowed = await snapshot(req, products);
     const ids = narrowIds(allowed, req.filterableFields?.id);
     narrowFields(req, products ? productFields : categoryFields);

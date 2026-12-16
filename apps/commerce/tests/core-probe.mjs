@@ -93,6 +93,16 @@ const productBody = (status, visible=true, categoryId=child.id, label=status) =>
   sales_channels:[{id:channel.id}]
 });
 const product=(await admin('/admin/products',productBody('published'))).product;
+const tracked=productBody('draft',true,child.id,'tracked');
+tracked.variants[0].manage_inventory=true;
+await request(a,'/admin/products',{method:'POST',token:staff,body:tracked,expected:[400]});
+const omitted=productBody('draft',true,child.id,'omitted-tracking');
+delete omitted.variants[0].manage_inventory;
+const omittedProduct=(await admin('/admin/products',omitted)).product;
+const omittedPersisted=(await request(b,'/admin/products/'+omittedProduct.id+'?fields=id,*variants',{token:staff})).data.product;
+assert.equal(omittedPersisted.variants[0].manage_inventory,false);
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{variants:[{id:product.variants[0].id,manage_inventory:true}]},expected:[400]});
+console.log('PASS explicit tracking denied, omitted tracking normalized, persisted untracked variant');
 const draft=(await admin('/admin/products',productBody('draft'))).product;
 const hidden=(await admin('/admin/products',productBody('published',false,child.id,'hidden'))).product;
 const unavailable=(await admin('/admin/products',productBody('published',true,other.id,'disabled-category'))).product;

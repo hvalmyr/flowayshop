@@ -1,5 +1,5 @@
 # Status
-2026-12-16 — M0 accepted. M1 implementation gates F-04/F-05/F-06 DONE on exact runtime candidate 4835e82083b4e7d7e3f3b17716b775a92bd42af2; 29/29 unit tests, four main CI and official static bank sandbox PASS. Independent HIGH-review PENDING; M1 REVIEW READY, not independently accepted. Closure documentation commit requires exact CI; PR #2 and development page record its SHA and results. No merge or automatic M2 transition.
+2026-12-16 — M1 independent HIGH-review 6379199231 REJECT; remediation candidate for HIGH-01 and MEDIUM-01/02/03. Exact candidate CI and repeat independent review pending. F-04/F-05/F-06 PARTIAL; M2 gated. No merge.
 
 ## Current M1 evidence
 See [M1_REVIEW.md](M1_REVIEW.md) for precise runtime tree, five runs, job logs, criterion mapping, reviewer checklist and explicit scope limits. Technical backlog completion 6/26 P0 (23.1%), accepted M0 3/26 (11.5%) pending independent M1 review.
