@@ -34,3 +34,6 @@ Candidate 37d6e5e0b93ca4aeb350ef362583e555a91b249b: Push Foundation 49873728992 
 
 ## F-04 Redis evidence and Tochka contract candidate
 Exact candidate fc7885069fda221aae69555146677e6ae24c7ae1: Push Foundation 49874491713 / Core 49874491774 and PR Foundation 49874504938 / Core 49874504879 completed successfully. Push commerce job 153693298546 explicitly passed Redis two-process mutual exclusion, two migrations, seeded categories, core HTTP and storefront integration; storefront 153693297831 passed. Added offline Tochka hosted-link request/response and canonical identity matching contract tests plus an opt-in static sandbox shape probe. Not wired to Medusa payment runtime; no real payment, no outgoing probe executed by this author. New exact CI is required; F-04 remains PARTIAL. F-05/F-06 OPEN. No merge or M2.
+
+## F-04 product details candidate
+5f76c48ff413911a5df974ce9f7406df7416a207: push Foundation 49876323408 and Core 49876323601 passed; PR Foundation 49876335880 passed; PR Core 49876335794 was running at inspection. Added strict typed product composition/unit/optional stem and old price validator and four CI tests. Not yet wired to native admin writes or public projection; not a completed catalog persistence or payment-intent proof. F-04 PARTIAL.
