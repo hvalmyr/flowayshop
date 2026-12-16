@@ -53,9 +53,9 @@ export default async function probe({container}:ExecArgs){
   const inside=new Promise<void>(r=>{entered=r;}),hold=new Promise<void>(r=>{release=r;});
   const proof=proveAvailable(db,'prod_fixture',async()=>{entered();await hold;return ['prod_fixture'];});
   await inside;
-  let claimed=false;
-  const writer=beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',['metadata'],true).then(x=>{claimed=true;return x;});
-  await sleep(100);assert.equal(claimed,false);
+  let writerClaimed=false;
+  const writer=beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',['metadata'],true).then(x=>{writerClaimed=true;return x;});
+  await sleep(100);assert.equal(writerClaimed,false);
   release();assert.equal((await proof).status,'available');
   const mutation=await writer;assert.ok(mutation);
   assert.equal((await proveAvailable(db,'prod_fixture',async()=>['prod_fixture'])).status,'busy');
