@@ -1,0 +1,35 @@
+{
+  "name": "@floway/commerce",
+  "version": "0.0.0",
+  "private": true,
+  "engines": {
+    "node": "24.24.0"
+  },
+  "scripts": {
+    "build": "medusa build",
+    "dev": "medusa develop",
+    "start": "medusa start",
+    "migrate": "medusa db:migrate"
+  },
+  "dependencies": {
+    "@medusajs/admin-sdk": "2.24.0",
+    "@medusajs/cli": "2.24.0",
+    "@medusajs/framework": "2.24.0",
+    "@medusajs/medusa": "2.24.0",
+    "posthog-node": "5.57.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@swc/core": "1.7.28",
+    "@typescript/typescript6": "npm:typescript@6.0.3",
+    "@types/node": "24.10.0",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "typescript": "6.0.3",
+    "vite": "8.4.4",
+    "yalc": "1.0.0-pre.53",
+    "ts-node": "10.9.2",
+    "tsconfig-paths": "4.2.0"
+  }
+}

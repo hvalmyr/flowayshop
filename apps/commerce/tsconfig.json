@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "esModuleInterop": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "jsx": "react-jsx",
+    "outDir": "./.medusa/server",
+    "rootDir": ".",
+    "resolveJsonModule": true
+  },
+  "include": [
+    "medusa-config.ts",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    ".medusa/types/**/*"
+  ],
+  "exclude": [
+    "node_modules",
+    ".medusa/server",
+    ".medusa/admin"
+  ],
+  "ts-node": {
+    "swc": true
+  }
+}

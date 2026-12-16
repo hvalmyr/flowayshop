@@ -1,0 +1,8 @@
+# Roadmap
+M0 foundation (2–4h estimate); M1 core (4–8h); M2 storefront (6–12h); M3 administration + bulk (8–16h); M4 commerce (10–20h); M5 winter (3–6h); M6 migration/security/release (6–12h). Single-engineer estimate 39–78h excluding owner/provider delays; P0 alone approximately 30–55h, not credible as safe commercial launch in 24h. Estimates not commitments.
+Critical path F-03→F-04→D-01→S-01→A-01→A-02→C-01→C-02→C-03→C-04→Q-01→M-02→Q-02→Q-03. M2/M3 can overlap after core; M5 can overlap after design/settings; account after auth/cart/order. See backlog for exact dependencies.
+24h option: internal sandbox vertical slice (catalog, batch drafts, cart, test checkout if proven), no public launch. Option B: owner-approved staging of P1 features (account extras, analytics, XLSX, filter/sort/favourites), retain task IDs and no security/payment cuts; manual availability instead of stock tracking is now owner-approved. If core gate fails, replan instead of shipping insecure custom implementation. 1.0.0 after all P0 acceptance and commercial approval; P1 enhancements follow later.
+
+Owner priority correction: basic customer account, catalog search, Swiss Winter, seasonal showcase, interactive snow logo/clear interaction and admin seasonal control are P0. M2/M4/M5 allocation unchanged; Q-01 must cover their acceptance. No automatic M2 transition.
+
+2026-12-16 scope revision: PRODUCT_SCOPE_1_0.md supersedes prior full-1.0 P1 assumptions. Same M0–M6 structure and 32 IDs. M1 validates passwordless customer auth and untracked inventory/manual visibility; no reservation proof. M3 bulk remains P0, detailed UX pending. Estimates above are prior rough estimates, not re-estimated or commitments.
