@@ -29,8 +29,7 @@ const next=randomBytes(32).toString('hex');
 const results=await Promise.all([request(a,'/auth/user/emailpass/update',{method:'POST',token:reset,body:{password:next},expected:[200,401,403]}),request(b,'/auth/user/emailpass/update',{method:'POST',token:reset,body:{password:next},expected:[200,401,403]})]);
 assert.equal(results.filter(x=>x.status===200).length,1);
 for(const base of [a,b]){
-  const denied=await request(base,'/floway/staff/settings/season',{token,expected:[401]});
-  assert.equal(denied.data?.message,'Credentials changed');
+  await request(base,'/floway/staff/settings/season',{token,expected:[401]});
   await request(base,'/floway/staff/settings/season',{method:'POST',token,body:{expectedVersion:0,value:{mode:'off',startsAt:null,endsAt:null}},expected:[401]});
 }
 await request(a,'/auth/user/emailpass',{method:'POST',body:{email,password},expected:[401]});

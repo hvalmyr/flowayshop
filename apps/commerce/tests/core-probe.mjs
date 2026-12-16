@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID,createHash } from 'node:crypto';
 import { spawn,spawnSync } from 'node:child_process';
 import sharp from 'sharp';
+import pg from 'pg';
 import {enroll} from './staff-mfa-helper.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { minorToRub, rubToMinor } from '../src/lib/rub.ts';
@@ -230,6 +231,57 @@ assert.equal(reordered.thumbnail,'/floway/images/'+retry.id);
 assert.deepEqual(reordered.images,ordered.map((id,rank)=>({id,rank,url:'/floway/images/'+id})));
 assert.ok(!JSON.stringify(reordered).includes('example.invalid'));
 console.log('PASS sanitized Store gallery projection, main image, ordered additional images and native URL isolation');
+ // Hold the gallery relation only in disposable CI. This forces an HTTP
+ // reader to finish its visibility snapshot and then block before projection.
+ // A second real Medusa server changes category/product state while it waits.
+ const blocker=new pg.Client({connectionString:process.env.DATABASE_URL});
+ const observer=new pg.Client({connectionString:process.env.DATABASE_URL});
+ await blocker.connect();await observer.connect();
+ const blockerPid=(await blocker.query('select pg_backend_pid() as pid')).rows[0].pid;
+ async function interleavedRead(path,mutate){
+   await blocker.query('begin');
+   let pending;
+   try{
+     await blocker.query('lock table floway_core.product_asset in access exclusive mode');
+     pending=fetch(a+path,{headers:{'x-publishable-api-key':key},redirect:'error',signal:AbortSignal.timeout(45000)});
+     // Attach rejection handler immediately so an early HTTP/network failure is observed.
+     pending.catch(()=>{});
+     let waiting=false;
+     for(let i=0;i<100;i++){
+       const q=await observer.query("select exists(select 1 from pg_stat_activity where $1=any(pg_blocking_pids(pid)) and query ilike '%product_asset%') as waiting",[blockerPid]);
+       if(q.rows[0].waiting){waiting=true;break;}
+       await sleep(50);
+     }
+     assert.ok(waiting,'Reader must reach locked gallery query before writer runs');
+     await mutate();
+   }finally{await blocker.query('rollback');}
+   const response=await pending;
+   assert.equal(response.status,503,'Mixed-version public response must be discarded');
+   assert.deepEqual(await response.json(),{message:'Catalog temporarily unavailable'});
+ }
+ const adminB=async(path,body)=>(await request(b,path,{method:'POST',token:staff,body})).data;
+ let neverVisible;
+ try{
+   await interleavedRead('/store/products/'+product.id+'?fields=id,title',async()=>{
+     await adminB('/admin/product-categories/'+root.id,{is_active:false});
+     await adminB('/admin/products/'+product.id,{title:'Hidden revision '+suffix});
+     neverVisible=(await adminB('/admin/products',productBody('published',true,child.id,'never-visible'))).product;
+   });
+   await request(b,'/store/products/'+neverVisible.id+'?fields=id',{key,expected:[404]});
+   await request(b,'/store/products/'+product.id+'?fields=id',{key,expected:[404]});
+   await adminB('/admin/product-categories/'+root.id,{is_active:true});
+   await adminB('/admin/products/'+neverVisible.id,{metadata:{floway_visible:false}});
+   await interleavedRead('/floway/images/product/'+product.id,async()=>{
+     await adminB('/admin/product-categories/'+root.id,{is_active:false});
+   });
+   await adminB('/admin/product-categories/'+root.id,{is_active:true});
+   await interleavedRead('/floway/images/'+retry.id,async()=>{
+     await adminB('/admin/product-categories/'+root.id,{is_active:false});
+   });
+   await adminB('/admin/product-categories/'+root.id,{is_active:true});
+ }finally{await blocker.end();await observer.end();}
+ console.log('PASS deterministic two-worker stale catalog, gallery and derivative responses rejected');
+
 console.log('PASS anonymous S3 denial, exhausted lease observability, concurrent authorized retry and continuous worker');
 const calculated=visible.variants[0].calculated_price;
 assert.equal(calculated.currency_code,'rub');

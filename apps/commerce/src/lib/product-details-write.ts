@@ -9,16 +9,16 @@ export async function validateProductDetailsWrite(req: MedusaRequest, res: Medus
   // A native default must not silently enable quantitative stock tracking.
   // Reject explicit tracking; set false for each supplied variant, including
   // omitted fields. Apply to both raw and already validated request envelopes.
-  if(body.variants!==undefined){
-    if(!Array.isArray(body.variants)||body.variants.some(v=>!v||typeof v!=='object'||Array.isArray(v)||(v.manage_inventory!==undefined&&v.manage_inventory!==false))){
+  const raw=req.body as Record<string,unknown>|undefined;
+  const requested=raw&&Object.hasOwn(raw,'variants')?raw.variants:body.variants;
+  if(requested!==undefined){
+    // Inspect the caller's explicit value before native schema defaults, then
+    // normalize both envelopes so either middleware ordering is safe.
+    if(!Array.isArray(requested)||requested.some(v=>!v||typeof v!=='object'||Array.isArray(v)||(Object.hasOwn(v,'manage_inventory')&&v.manage_inventory!==false))){
       res.status(400).json({message:'Inventory tracking is disabled'});return;
     }
-    const normalized=body.variants.map(v=>({...v,manage_inventory:false}));
-    body.variants=normalized;
-    if(req.body&&typeof req.body==='object'&&!Array.isArray(req.body)){
-      const raw=req.body as Record<string,unknown>;
-      if(Array.isArray(raw.variants))raw.variants=raw.variants.map(v=>({...v,manage_inventory:false}));
-    }
+    if(Array.isArray(body.variants))body.variants=body.variants.map(v=>({...v,manage_inventory:false}));
+    if(raw&&Array.isArray(raw.variants))raw.variants=raw.variants.map(v=>({...v,manage_inventory:false}));
   }
   const metadata = body.metadata;
   let supplied = false;
