@@ -1,11 +1,11 @@
 # Backlog
-Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP. DONE means documented evidence only; F-03 stays open until actual green runtime checks.
+Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP. DONE means documented evidence only; F-03 accepted on exact runtime candidate; closure commit CI is a separate gate.
 
 | ID | Priority | Milestone | Dependencies | Task | Acceptance | Status |
 |---|---|---|---|---|---|---|
 | F-01 | P0 | M0 | - | Source and preflight | Both sites reviewed, source rules separated, initial files preserved | DONE |
 | F-02 | P0 | M0 | F-01 | Design, product, ADR, model and backlog | Docs cover scope, risks, flows and DAG | DONE |
-| F-03 | P0 | M0 | F-02 | Runnable scaffold and baseline CI | Pinned lockfile, clean install/check/build, exact commit CI green | OPEN |
+| F-03 | P0 | M0 | F-02 | Runnable scaffold and baseline CI | Pinned lockfile, clean install/check/build, exact commit CI green | DONE |
 | F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, inventory concurrency and adapter feasibility proven | OPEN |
 | F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, recovery, rate limits, denied cross-role calls, audited mutations | OPEN |
 | F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | OPEN |
@@ -38,3 +38,6 @@ Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP
 
 ## Owner priority correction (2026-12-16)
 S-04 retains the search requirement originally grouped under S-02; filter/sort/favourites remain in S-02, with U-02 retaining account extras. U-01 covers basic account including own order history/status; W-01 covers Swiss Winter and seasonal showcase; W-02 covers snow accumulation and removal through interaction; A-04 and W-01 cover admin scheduling/toggle. No requirement removed; docs/REQUIREMENTS.md and docs/ACCEPTANCE.md remain applicable. Q-01 depends explicitly on these launch gates. Original pre-consolidation 88 individual IDs are not present in the current Git tree; this is traceability to retained canonical cards and requirements, not a claim of a verified 88-to-32 mapping.
+
+## F-03 evidence (2026-12-16)
+Runtime candidate `b485e507e0e083010a838d66f8f5eb7bb2cf7b7b`: push 49863615260 and PR 49863625167 locked jobs all green; Foundation runs 49863615273 and 49863624984 green. See STATUS for step and lock hashes. Closure commit must pass exact CI before M1. Owner authorized F-04 → F-05 → F-06; no merge or M2.
