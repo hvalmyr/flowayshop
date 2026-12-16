@@ -36,11 +36,19 @@ async function snapshot(req: MedusaRequest, products: boolean) {
 const productFields = new Set([
   'id','title','subtitle','description','handle','thumbnail','collection_id','origin_country','length',
   'images.id','images.url','images.rank','variants.id','variants.title','variants.calculated_price',
-  '*variants.calculated_price','variants.options.id','variants.options.value'
+  'variants.calculated_price.*','*variants.calculated_price','variants.options.id','variants.options.value'
 ]);
 const categoryFields = new Set(['id','name','description','handle','rank','parent_category_id']);
 function narrowFields(req: MedusaRequest, fields: Set<string>) {
-  const wanted = req.queryConfig.fields.filter(f => fields.has(f));
+  // Medusa prepareListQuery normalizes *relation to relation.* before this middleware.
+  const wanted = req.queryConfig.fields.flatMap(f => {
+    if (fields.has(f)) return [f];
+    if (fields === productFields && f === 'variants.*') return ['variants.id','variants.title'];
+    if (fields === productFields && f === 'images.*') return ['images.id','images.url','images.rank'];
+    if (fields === productFields && f === 'variants.options.*') return ['variants.options.id','variants.options.value'];
+    return [];
+  });
+  if (wanted.some(f => f.startsWith('variants.'))) wanted.push('variants.id');
   req.queryConfig.fields = [...new Set(['id', ...wanted])];
 }
 function narrowIds(allowed: string[], filter: unknown): string[] {
