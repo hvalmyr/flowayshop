@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,sign} from 'node:crypto';
-import {verifyNotice} from '../src/lib/tochka-webhook.ts';
+import {verifyNotice} from '../src/lib/tochka-contract.ts';
 const keys=generateKeyPairSync('rsa',{modulusLength:2048}),other=generateKeyPairSync('rsa',{modulusLength:2048});
 const intent={customerCode:'123456789',merchantId:'123456789012345',paymentLinkId:'fixture-1',amount:'4000.00'};
 const fixture={webhookType:'acquiringInternetPayment',operationId:'fixture-op',...intent,status:'APPROVED',paymentType:'card',payerName:'fixture private',maskedPan:'fixture private'};
