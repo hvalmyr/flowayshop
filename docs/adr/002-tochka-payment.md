@@ -1,0 +1,20 @@
+# ADR-002 — Tochka Bank acquiring
+Status: owner-approved provider selection, 2026-12-16; implementation feasibility provisional. Supersedes payment candidate in ADR-001.
+## Contract and mapping
+Use official Tochka.API internet acquiring, not unrelated payment gateway or bank transfer APIs. Backend only, hosted link, RUB, card/SBP. App money integer kopecks, convert to exact major-unit decimal at provider boundary (confirm wire schema and limits against pinned OpenAPI). Use server-owned amount, order/cart/session and merchant linkage. Generate stable unique paymentLinkId for each payment attempt, persist bank operationId and link; same idempotency key + same request returns prior result; mismatched request fails. Duplicate bank link rejection and ambiguous timeouts require lookup/reconciliation, not blind retry. Persist before calling bank; enforce uniqueness and transactional refund bounds across workers.
+- initiatePayment: Create Payment Operation (with receipt when fiscal scheme approved); return only safe session data, hosted URL and opaque IDs. No bearer token/PII in public Medusa data.
+- retrievePayment/getPaymentStatus/authorizePayment: Get Payment Operation Info; confirm identifiers, expected amount, currency and merchant. APPROVED maps to captured/settled; AUTHORIZED is not captured (two-stage only). Pending/unknown stays pending or reconciliation; never infer success from redirect. Confirm complete status mapping in M4.
+- capturePayment: bank Capture Payment only for supported two-stage flow; no duplicate debit of already approved payment. Prefer proposed single-stage hosted link subject to M4 approval; verify exact Medusa workflow semantics and card/SBP limitations.
+- refundPayment: Refund Payment Operation; full/partial against confirmed approved amount, stable refund operation key, reject cumulative over-refund. Confirm refund status from canonical API; ambiguous outcome reconciled before retry. Fiscal receipt for refunds and corrections must be verified.
+- cancelPayment/deletePayment/updatePayment: fail closed until bank cancellation/link expiry and replacement semantics verified; never treat local cancellation as bank cancellation, never mutate an existing payable amount.
+- getWebhookActionAndData: acquiringInternetPayment raw JWT RS256, verify against official public key and allowed algorithm before use; validate event shape, resolve durable mapping, fetch canonical bank status and match amount/currency/merchant/order/session. Dedupe/replay/out-of-order handling; unknown/mismatch no successful action. Medusa webhook route and raw text body parsing require M4 integration test; do not assume JSON or automatic cart completion is safe.
+- Fiscalization: Create Payment Operation With Receipt via approved fiscal partner; validate tax, item totals, delivery, discounts, receipts/refunds and prepayment/final settlement obligations with merchant/legal in M4/Q-03. No claim of 54-FZ compliance before verification.
+## Environment and acceptance
+M1 only isolated local in-memory mock under tests (no network, no runtime registration). Existing payment-disabled provider and PAYMENT_MODE=disabled remain unchanged. Mock methods model a minimal normalized contract, not bank wire schema, signature validation, durability or a full Medusa subclass. Actual sandbox access not used; sandbox may return static data, so use deterministic negative fixtures alongside actual M4 sandbox. No production credentials, calls or real customer data. M4 uses separate secrets/config and least-privilege acquiring access; explicit production gate. F-04 stays OPEN until exact CI/interface and other gates; C-04 owns implementation.
+## Sources
+- https://developers.tochka.com/docs/tochka-api/internet-acquiring-integration
+- https://developers.tochka.com/docs/tochka-api/opisanie-metodov/platyozhnye-ssylki/
+- https://developers.tochka.com/docs/tochka-api/opisanie-metodov/vebhuki
+- https://developers.tochka.com/docs/tochka-api/api/rabota-s-platyozhnymi-ssylkami
+- https://docs.medusajs.com/resources/references/payment/provider
+- https://docs.medusajs.com/resources/commerce-modules/payment/webhook-events

@@ -13,3 +13,6 @@ Owner provisionally accepts Medusa 2.24.0, Medusa + SvelteKit, canonical backlog
 
 ## F-04 implementation candidate
 Redis locking provider explicitly configured; two-worker real API probe with synthetic data; native customer/staff actor denial checks; exact RUB conversion and threshold tests; fixed-origin SvelteKit Store API health; disabled custom payment provider registration. CI evidence for this new candidate is pending, not inherited. Granular restricted-staff policy and admin extension feasibility still open; native email/password used only as disposable technical fixture, not the approved customer-facing magic-link flow. No F-04 acceptance or F-05/F-06 acceptance until actual criteria pass.
+
+## Owner payment decision (2026-12-16)
+Tochka Bank approved; ADR-002 and PRODUCT_SCOPE_1_0 record scope. Documentation mapping and isolated mock candidate prepared; exact CI and actual sandbox compatibility not yet proven. F-04 remains OPEN; runtime provider stays disabled. C-04 owns full integration in M4.

@@ -6,7 +6,7 @@ Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP
 | F-01 | P0 | M0 | - | Source and preflight | Both sites reviewed, source rules separated, initial files preserved | DONE |
 | F-02 | P0 | M0 | F-01 | Design, product, ADR, model and backlog | Docs cover scope, risks, flows and DAG | DONE |
 | F-03 | P0 | M0 | F-02 | Runnable scaffold and baseline CI | Pinned lockfile, clean install/check/build, exact commit CI green | DONE |
-| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, inventory concurrency and adapter feasibility proven | OPEN |
+| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, inventory concurrency and Tochka/Medusa 2.24.0 contract and isolated mock feasibility proven | OPEN |
 | F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, recovery, rate limits, denied cross-role calls, audited mutations | OPEN |
 | F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | OPEN |
 | D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | OPEN |
@@ -22,7 +22,7 @@ Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP
 | C-01 | P0 | M4 | S-01,A-01 | Persistent cart and pricing | Server recalculates quantity/discount/minimum; persistence and stock checks | OPEN |
 | C-02 | P0 | M4 | C-01,A-04 | Guest checkout and delivery | Buyer/recipient, slot/pickup, quote acceptance, cutoff, card/secateur/consent; no unapproved charge | OPEN |
 | C-03 | P0 | M4 | C-02 | Reservation and order lifecycle | Atomic last-unit race, expiry, cancellation and immutable snapshots | OPEN |
-| C-04 | P0 | M4 | C-03 | Sandbox payment, refunds and reconciliation | Authenticated canonical verification, idempotency, late events, fiscal sandbox and refunds | OPEN |
+| C-04 | P0 | M4 | C-03 | Tochka sandbox checkout, payment links, refunds, fiscalization and reconciliation | RUB/card/SBP, signed webhook + canonical verification, idempotency, late events, full/partial refunds, fiscal sandbox and reconciliation | OPEN |
 | C-05 | P0 | M4 | C-04 | Notifications and order status | Durable deduplicated notices, guest scoped status, no PII leaks | OPEN |
 | U-01 | P0 | M4 | F-05,C-05 | Customer account | Login/register/reset/logout, own profile/history/status, IDOR tests | OPEN |
 | U-02 | P1 | M4 | U-01,S-02 | Address/favourites/reorder | Own address CRUD, favourites sync, current price/stock on reorder | OPEN |
@@ -41,3 +41,5 @@ S-04 retains the search requirement originally grouped under S-02; filter/sort/f
 
 ## F-03 evidence (2026-12-16)
 Runtime candidate `b485e507e0e083010a838d66f8f5eb7bb2cf7b7b`: push 49863615260 and PR 49863625167 locked jobs all green; Foundation runs 49863615273 and 49863624984 green. See STATUS for step and lock hashes. Closure commit must pass exact CI before M1. Owner authorized F-04 → F-05 → F-06; no merge or M2.
+
+Owner payment amendment 2026-12-16: existing F-04 and C-04 IDs retained; no new task IDs or status changes. ADR-002 governs provider selection. Real payments forbidden in M1.
