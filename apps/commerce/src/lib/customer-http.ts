@@ -27,9 +27,18 @@ export async function requestLink(req:MedusaRequest,res:MedusaResponse){
   const registering=b.registration!==undefined;
   const registration=registering?parseRegistration(b.registration):null;
   if(!email||(registering&&!registration)){res.status(400).json({message:'Invalid request'});return;}
-  if(!fixtureMailEnabled()){res.status(503).json({message:'Email transport unavailable'});return;}
+  if(!fixtureMailEnabled()){
+    if(process.env.CI==='true')console.warn('FLOWAY_MAIL_FIXTURE unavailable');
+    res.status(503).json({message:'Email transport unavailable'});return;
+  }
   try{await issueLink(flowayDb(req.scope),email,registration);}
-  catch{res.status(503).json({message:'Email transport unavailable'});return;}
+  catch(error){
+    if(process.env.CI==='true'){
+      const code=(error as {code?:unknown})?.code;
+      console.warn('FLOWAY_MAIL_FIXTURE failure '+(typeof code==='string'&&/^[A-Z0-9_]{1,20}$/.test(code)?code:'unknown'));
+    }
+    res.status(503).json({message:'Email transport unavailable'});return;
+  }
   res.status(202).json({message:'If eligible, an email will be sent'});
 }
 export async function consumeLink(req:MedusaRequest,res:MedusaResponse){

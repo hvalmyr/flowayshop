@@ -29,10 +29,10 @@ export function tokenDigest(value:unknown):string|null {
 }
 export async function rateLimit(db:Database,key:string,limit:number):Promise<boolean>{
   const result=await rows<{count:number}>(db,`
-    insert into floway_core.rate_bucket(bucket,window_start,count) values (?,date_trunc('minute',now()),1)
+    insert into floway_core.rate_bucket(bucket,window_start,count) values (?,now(),1)
     on conflict(bucket) do update set
-    count=case when floway_core.rate_bucket.window_start=excluded.window_start then least(floway_core.rate_bucket.count+1,1000000) else 1 end,
-    window_start=excluded.window_start returning count
+    count=case when floway_core.rate_bucket.window_start>now()-interval '1 minute' then least(floway_core.rate_bucket.count+1,1000000) else 1 end,
+    window_start=case when floway_core.rate_bucket.window_start>now()-interval '1 minute' then floway_core.rate_bucket.window_start else excluded.window_start end returning count
   `,[digest(key)]);
   return result[0].count<=limit;
 }

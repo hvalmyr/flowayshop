@@ -119,9 +119,9 @@ jobs:
       - name: Local HTTP smoke
         run: |
           set -euo pipefail
-          npm run dev > /tmp/floway-commerce.log 2>&1 &
+          setsid ./node_modules/.bin/medusa develop --port 9000 > /tmp/floway-commerce.log 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:9000/health > /tmp/floway-medusa-health; then break; fi
             if ! kill -0 "$pid" 2>/dev/null; then exit 1; fi
@@ -130,6 +130,13 @@ jobs:
           test -s /tmp/floway-medusa-health
           status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:9000/admin/products)"
           test "$status" = 401
+          kill -- -"$pid" 2>/dev/null || true
+          wait "$pid" || true
+          for i in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:9000/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:9000/health >/dev/null 2>&1; then echo 'Stale Commerce server'; exit 1; fi
       - name: Redis two-process mutual exclusion
         run: |
           set -euo pipefail
@@ -156,11 +163,14 @@ jobs:
           export FLOWAY_TEST_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
-          npm run dev -- --port 9000 >/tmp/floway-core-a.log 2>&1 &
+          for port in 9000 9001; do
+            if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then echo 'Unexpected previous Commerce server'; exit 1; fi
+          done
+          setsid ./node_modules/.bin/medusa develop --port 9000 >/tmp/floway-core-a.log 2>&1 &
           a=$!
-          npm run dev -- --port 9001 >/tmp/floway-core-b.log 2>&1 &
+          setsid ./node_modules/.bin/medusa develop --port 9001 >/tmp/floway-core-b.log 2>&1 &
           b=$!
-          trap 'kill "$a" "$b" 2>/dev/null || true; rm -rf "$FLOWAY_TEST_MAIL_DIR"' EXIT
+          trap 'kill -- -"$a" -"$b" 2>/dev/null || true; rm -rf "$FLOWAY_TEST_MAIL_DIR"' EXIT
           for port in 9000 9001; do
             for i in $(seq 1 90); do
               if curl -fsS "http://127.0.0.1:$port/health" >/dev/null; then break; fi
@@ -169,4 +179,7 @@ jobs:
             curl -fsS "http://127.0.0.1:$port/health" >/dev/null
           done
           node tests/core-probe.mjs
-          node tests/customer-http-probe.mjs
+          if ! node tests/customer-http-probe.mjs; then
+            grep -h 'FLOWAY_MAIL_FIXTURE' /tmp/floway-core-a.log /tmp/floway-core-b.log || true
+            exit 1
+          fi
