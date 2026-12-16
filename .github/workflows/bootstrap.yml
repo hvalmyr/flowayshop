@@ -113,6 +113,10 @@ jobs:
           npm exec -- medusa exec ./src/scripts/migrate-floway.ts
           npm exec -- medusa exec ./src/scripts/migrate-floway.ts
           npm exec -- medusa exec ./src/scripts/probe-floway-core.ts
+      - name: Native Medusa Tochka adapter feasibility (synthetic only)
+        env:
+          FLOWAY_CI_TOCHKA_ADAPTER: '1'
+        run: npm exec -- medusa exec ./src/scripts/probe-tochka-adapter.ts
       - name: Initial categories and idempotent rerun
         run: |
           npm exec -- medusa exec ./src/scripts/seed-categories.ts

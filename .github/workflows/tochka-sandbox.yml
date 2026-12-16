@@ -22,4 +22,15 @@ jobs:
         env:
           PAYMENT_MODE: disabled
           FLOWAY_TOCHKA_SANDBOX_PROBE: '1'
-        run: node tests/tochka-sandbox-probe.mjs
+        run: |
+          set -euo pipefail
+          # Official trust chain, scoped to this disposable process only. No global
+          # CA installation, no redirects, no insecure flags or live credentials.
+          certdir="$(mktemp -d)"
+          trap 'rm -rf "$certdir"' EXIT
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 25 https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt -o "$certdir/root.pem"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --max-time 25 https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt -o "$certdir/sub.pem"
+          openssl verify -check_ss_sig -CAfile "$certdir/root.pem" "$certdir/root.pem"
+          openssl verify -CAfile "$certdir/root.pem" "$certdir/sub.pem"
+          cat "$certdir/root.pem" "$certdir/sub.pem" > "$certdir/chain.pem"
+          NODE_EXTRA_CA_CERTS="$certdir/chain.pem" node tests/tochka-sandbox-probe.mjs

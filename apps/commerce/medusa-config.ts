@@ -27,7 +27,8 @@ module.exports = defineConfig({
       { resolve: '@medusajs/medusa/locking-redis', id: 'locking-redis', is_default: true, options: { redisUrl: required('REDIS_URL') } }
     ] } },
     { resolve: '@medusajs/medusa/payment', options: { providers: [
-      { resolve: './src/modules/payment-disabled', id: 'disabled', options: {} }
+      { resolve: './src/modules/payment-disabled', id: 'disabled', options: {} },
+      ...(process.env.CI==='true'&&process.env.NODE_ENV!=='production'&&process.env.FLOWAY_CI_TOCHKA_ADAPTER==='1'?[{resolve:'./src/modules/tochka-feasibility',id:'fixture',options:{}}]:[])
     ] } }
   ],
   projectConfig: {
