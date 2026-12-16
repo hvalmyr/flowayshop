@@ -40,9 +40,11 @@ jobs:
   commerce:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Same immutable image digests as green Revision 2 CI 49892360183.
+    # Official mirrors avoid Docker Hub authentication/rate-limit failures.
     services:
       postgres:
-        image: postgres:17.12
+        image: public.ecr.aws/docker/library/postgres@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_USER: floway
           POSTGRES_PASSWORD: floway_ci_disposable
@@ -55,7 +57,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       redis:
-        image: redis:8.2.6
+        image: public.ecr.aws/docker/library/redis@sha256:3055dc25265b0c19ec90a1756dad4e0faff6f79e2557a6ac3d1274e39ee906f6
         ports:
           - 6379:6379
         options: >-
@@ -168,7 +170,7 @@ jobs:
       - name: Start isolated S3-compatible fixture
         run: |
           set -euo pipefail
-          docker run --rm -d --name floway-s3 -p 127.0.0.1:8333:8333 -e AWS_ACCESS_KEY_ID="$FLOWAY_S3_ACCESS_KEY" -e AWS_SECRET_ACCESS_KEY="$FLOWAY_S3_SECRET_KEY" -e S3_BUCKET="$FLOWAY_S3_BUCKET" chrislusf/seaweedfs:4.58
+          docker run --rm -d --name floway-s3 -p 127.0.0.1:8333:8333 -e AWS_ACCESS_KEY_ID="$FLOWAY_S3_ACCESS_KEY" -e AWS_SECRET_ACCESS_KEY="$FLOWAY_S3_SECRET_KEY" -e S3_BUCKET="$FLOWAY_S3_BUCKET" ghcr.io/chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
           for i in $(seq 1 60); do
             if curl -sS --max-time 1 http://127.0.0.1:8333 >/dev/null 2>&1; then break; fi
             sleep 1

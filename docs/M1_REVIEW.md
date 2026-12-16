@@ -1,7 +1,7 @@
 # M1 Core — independent HIGH-review handoff
 
 ## Revision 3 remediation
-Review [6379468207](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379468207): HIGH-01/MEDIUM-01/02 resolved, HIGH-02 and MEDIUM-03 open. Route-specific guard after native validation, pre-workflow no-op under active marker, conservative unknown outcome after native entry, offline recovery with evidence. Exact CI pending; earlier evidence historical. See CATALOG_RECOVERY.md.
+Review [6379468207](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379468207): HIGH-01/MEDIUM-01/02 resolved, HIGH-02 and MEDIUM-03 open. Route-specific guard after native validation, pre-workflow no-op under active marker, conservative unknown outcome after native entry, offline recovery with evidence. Exact CI pending; earlier evidence historical. See CATALOG_RECOVERY.md. Initial CI blocked at Docker Hub authentication/429 (49895008015/49895025408, then 49895245371/49895266312); switch only test image registry to official mirrors pinned to the exact previously verified digests from 49892360183. No test/fixture version change; if the mirror lacks a digest, fail rather than substitute.
 
 
 ## Current remediation evidence — repeat HIGH-review
