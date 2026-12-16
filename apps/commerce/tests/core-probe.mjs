@@ -86,6 +86,7 @@ const child=(await admin('/admin/product-categories',{name:'Child '+suffix,handl
 const other=(await admin('/admin/product-categories',{name:'Disabled '+suffix,handle:'disabled-'+suffix,is_active:false,is_internal:false})).product_category;
 const productBody = (status, visible=true, categoryId=child.id, label=status) => ({
   title:'Fixture '+suffix+' '+label,status,handle:suffix+'-'+label,
+  thumbnail:'https://example.invalid/fixture-native-thumbnail',images:[{url:'https://example.invalid/fixture-native-image'}],
   metadata:{floway_visible:visible,floway_details:{composition:'Ель, хлопок',unit:'шт.',stemCount:5},private_fixture:'not public'},categories:[{id:categoryId}],
   options:[{title:'Default',values:['Default']}],
   variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:[{currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))}]}],
@@ -101,6 +102,7 @@ const visible=queried.find(p=>p.id===product.id);
 assert.ok(visible);
 assert.deepEqual(visible.details,{composition:'Ель, хлопок',unit:'шт.',stemCount:5});
 assert.ok(!('metadata' in visible));
+assert.equal(visible.thumbnail,null);assert.deepEqual(visible.images,[]);
 const detailBefore=(await request(a,'/store/products/'+product.id+'?fields=id,metadata',{key})).data.product;
 assert.deepEqual(detailBefore.details,visible.details);
 assert.ok(!('metadata' in detailBefore));
@@ -211,6 +213,13 @@ try{
   assert.ok(ready,'Continuous worker must process manually retried asset');
 }finally{try{process.kill(-running.pid,'SIGTERM');}catch{}}
 await request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[409]});
+const ordered=[retry.id,upload.id];
+await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:ordered}});
+const reordered=(await request(b,'/store/products/'+product.id+'?fields=id,thumbnail,*images',{key})).data.product;
+assert.equal(reordered.thumbnail,'/floway/images/'+retry.id);
+assert.deepEqual(reordered.images,ordered.map((id,rank)=>({id,rank,url:'/floway/images/'+id})));
+assert.ok(!JSON.stringify(reordered).includes('example.invalid'));
+console.log('PASS sanitized Store gallery projection, main image, ordered additional images and native URL isolation');
 console.log('PASS anonymous S3 denial, exhausted lease observability, concurrent authorized retry and continuous worker');
 const calculated=visible.variants[0].calculated_price;
 assert.equal(calculated.currency_code,'rub');

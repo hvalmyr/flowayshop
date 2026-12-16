@@ -40,6 +40,7 @@ module.exports = defineConfig({
       adminCors: required('ADMIN_CORS'),
       authCors: required('AUTH_CORS'),
       jwtSecret: secret('JWT_SECRET'),
+      jwtExpiresIn: '15m',
       cookieSecret: secret('COOKIE_SECRET')
     }
   }
