@@ -101,6 +101,14 @@ jobs:
         run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate
       - run: npm run migrate
+      - name: Floway-owned schema migration twice and persisted core probes
+        run: |
+          set -euo pipefail
+          export FLOWAY_TEST_MAIL_DIR="$(mktemp -d)"
+          trap 'rm -rf "$FLOWAY_TEST_MAIL_DIR"' EXIT
+          npm exec -- medusa exec ./src/scripts/migrate-floway.ts
+          npm exec -- medusa exec ./src/scripts/migrate-floway.ts
+          npm exec -- medusa exec ./src/scripts/probe-floway-core.ts
       - name: Initial categories and idempotent rerun
         run: |
           npm exec -- medusa exec ./src/scripts/seed-categories.ts
@@ -144,6 +152,7 @@ jobs:
       - name: Core HTTP and manual availability probe
         run: |
           set -euo pipefail
+          export FLOWAY_TEST_MAIL_DIR="$(mktemp -d)"
           export FLOWAY_TEST_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
@@ -151,7 +160,7 @@ jobs:
           a=$!
           npm run dev -- --port 9001 >/tmp/floway-core-b.log 2>&1 &
           b=$!
-          trap 'kill "$a" "$b" 2>/dev/null || true' EXIT
+          trap 'kill "$a" "$b" 2>/dev/null || true; rm -rf "$FLOWAY_TEST_MAIL_DIR"' EXIT
           for port in 9000 9001; do
             for i in $(seq 1 90); do
               if curl -fsS "http://127.0.0.1:$port/health" >/dev/null; then break; fi
@@ -160,3 +169,4 @@ jobs:
             curl -fsS "http://127.0.0.1:$port/health" >/dev/null
           done
           node tests/core-probe.mjs
+          node tests/customer-http-probe.mjs

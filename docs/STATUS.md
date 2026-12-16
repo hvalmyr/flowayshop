@@ -1,5 +1,5 @@
 # Status
-2026-12-16 — M0 runtime acceptance PASS on b485e507e0e083010a838d66f8f5eb7bb2cf7b7b; F-03 DONE. Draft PR #1 remains unmerged. M1 authorized by owner after closure commit CI passes; F-04 PARTIAL; F-05/F-06 OPEN. No automatic M2 transition.
+2026-12-16 — M0 runtime acceptance PASS on b485e507e0e083010a838d66f8f5eb7bb2cf7b7b; F-03 DONE. Draft PR #1 remains unmerged. M1 authorized by owner after closure commit CI passes; F-04/F-05/F-06 PARTIAL. No automatic M2 transition.
 
 ## F-03 evidence
 - Exact candidate push: Locked foundation 49863615260, Foundation 49863615273; PR: Locked foundation 49863625167, Foundation 49863624984. All four runs completed successfully (queried by candidate SHA and event).
@@ -40,3 +40,6 @@ Exact candidate fc7885069fda221aae69555146677e6ae24c7ae1: Push Foundation 498744
 
 ## F-04 native product details integration candidate
 Baseline 018ead64b4844f3eb06f27817237e9e2edfb1a4c: four completed successful runs (push 49876815427 / 49876815438, PR 49876828042 / 49876828045). Candidate adds validation of floway_details on native product create/update, requires valid details for public availability, projects only validated details in Store API, and extends two-worker HTTP probe for persistence, invalid update and metadata isolation. Pending exact CI; native batch/import paths, concurrent publication/intent boundary and payment runtime compatibility remain unproven. F-04 PARTIAL; F-05/F-06 OPEN. No merge or M2.
+
+## F-05/F-06 durable core candidate
+Previous 9efd48a0e7f51f851e061b1f943d1028f6691088 Push Core 49878303772 passed both jobs; commerce log 153706750802 explicitly passed product-details persistence, validation and private metadata projection. PR runtime still running at inspection. Added Floway-owned PostgreSQL schema (explicit versioned migration using registered Knex connection; no native table mutations), customer magic-link request/exchange/profile/logout HTTP routes with hashed single-use tokens, session revocation, strict origin/CSRF checks and CI-only private fixture mail; distributed DB rate limiting. Added durable fenced job claims, deduplication, bounded retries, lease recovery, versioned season/contact/delivery-page settings and transactional version-only audit. Added actual PostgreSQL and two-worker HTTP probes to CI; new candidate not verified yet. F-05 and F-06 PARTIAL: staff RBAC/recovery/MFA, real email transport, Medusa customer identity linkage, complete settings scope, authorized settings API, worker crash/restart proof and image storage remain open. Native password actor probe is CI-only; route guard itself requires verification. F-04 PARTIAL (payment adapter, intent race and remaining catalog gates). No merge/M2/production.

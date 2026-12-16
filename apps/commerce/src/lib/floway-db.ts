@@ -1,0 +1,62 @@
+import type { Knex } from '@medusajs/framework/mikro-orm/knex';
+import { ContainerRegistrationKeys } from '@medusajs/framework/utils';
+import type { MedusaContainer } from '@medusajs/framework/types';
+
+export type Database = Knex;
+export function flowayDb(container: MedusaContainer): Database {
+  return container.resolve<Knex>(ContainerRegistrationKeys.PG_CONNECTION);
+}
+export async function rows<T>(db: Database, sql: string, bindings: (string|number|boolean|null)[] = []): Promise<T[]> {
+  const result = await db.raw(sql, bindings);
+  return result.rows as T[];
+}
+
+// Only Floway-owned tables; no writes to native Medusa tables.
+// Serialized, transactional, explicitly versioned migration. Run before serving traffic.
+export async function migrateFloway(db: Database) {
+  await db.transaction(async trx => {
+    await trx.raw("select pg_advisory_xact_lock(284271,1)");
+    await trx.raw("create schema if not exists floway_core");
+    await trx.raw("create table if not exists floway_core.schema_version (version integer primary key)");
+    const versions = await rows<{version:number}>(trx,"select version from floway_core.schema_version order by version");
+    if (versions.some(v=>v.version!==1)) throw new Error('Unsupported Floway schema version');
+    if (versions.length) return;
+    await trx.raw(`
+      create table floway_core.account (
+        id uuid primary key, email text not null unique, name text not null, phone text not null,
+        consent_version text not null, verified_at timestamptz not null default now()
+      );
+      create table floway_core.magic_link (
+        digest text primary key, email text not null, registration jsonb,
+        expires_at timestamptz not null, consumed_at timestamptz
+      );
+      create index magic_link_expiry on floway_core.magic_link(expires_at);
+      create table floway_core.session (
+        digest text primary key, account_id uuid not null references floway_core.account(id),
+        expires_at timestamptz not null, revoked_at timestamptz
+      );
+      create index session_account on floway_core.session(account_id);
+      create table floway_core.rate_bucket (
+        bucket text primary key, window_start timestamptz not null, count integer not null check(count>0)
+      );
+      create table floway_core.audit (
+        id uuid primary key, actor text not null, action text not null, entity text not null,
+        occurred_at timestamptz not null default now(), result text not null, change jsonb not null
+      );
+      create table floway_core.setting (
+        key text primary key, value jsonb not null, version integer not null check(version>0)
+      );
+      create table floway_core.job (
+        id uuid primary key, kind text not null, dedup_key text not null,
+        payload jsonb not null, state text not null check(state in ('queued','running','done','dead')),
+        attempts integer not null default 0 check(attempts>=0),
+        max_attempts integer not null check(max_attempts between 1 and 10),
+        available_at timestamptz not null default now(),
+        lease_until timestamptz, fence uuid, last_error text,
+        unique(kind,dedup_key)
+      );
+      create index job_ready on floway_core.job(state,available_at,lease_until);
+      insert into floway_core.schema_version(version) values(1);
+    `);
+  });
+}
