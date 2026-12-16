@@ -132,12 +132,32 @@ await request(a,'/store/product-categories/'+other.id+'?fields=id',{key,expected
 await request(a,'/store/collections?fields=*products',{key,expected:[404]});
 await request(a,'/store/search',{method:'POST',key,body:{},expected:[404]});
 await request(a,'/store/carts',{method:'POST',key,body:{region_id:region.id},expected:[404]});
+const proofPath='/floway/staff/probes/availability-intent';
+await request(a,proofPath,{method:'POST',token:reader,body:{productId:product.id},expected:[403]});
+async function availabilityEvidence(productId){
+  // A just-completed HTTP native write may still be recording its durable
+  // result; only retry explicitly busy, never unavailable or unexpected errors.
+  for(let i=0;i<30;i++){
+    const response=await request(b,proofPath,{method:'POST',token:staff,body:{productId},expected:[201,409]});
+    if(response.data.status!=='busy')return response;
+    await sleep(100);
+  }
+  throw new Error('Catalog boundary remained pending');
+}
+assert.equal((await availabilityEvidence(product.id)).status,201);
+assert.equal((await availabilityEvidence(hidden.id)).data.status,'unavailable');
 await admin('/admin/product-categories/'+root.id,{is_active:false});
+assert.equal((await availabilityEvidence(product.id)).data.status,'unavailable');
 await request(b,'/store/products/'+product.id+'?fields=id',{key,expected:[404]});
 await request(b,'/store/product-categories/'+child.id+'?fields=id',{key,expected:[404]});
 await admin('/admin/product-categories/'+root.id,{is_active:true});
 await request(b,'/store/products/'+product.id+'?fields=id',{key});
+const audit=(await request(a,'/floway/staff/probes/audit',{token:staff})).data.audit;
+assert.ok(audit.some(x=>x.action==='products.write'&&x.entity===product.id&&x.result==='success'&&x.change.fields.includes('metadata')));
+assert.ok(audit.some(x=>x.action==='product-categories.write'&&x.entity===root.id&&x.result==='success'));
+assert.ok(!JSON.stringify(audit).includes('not public'));
 console.log('PASS direct visibility, hidden parent, nested-field and unfinished-route denial');
+console.log('PASS native catalog mutation audit and persisted availability evidence before/after disable');
 // Private S3 upload and durable worker recovery: actual child process exits before ack.
 const uploadBytes=await sharp({create:{width:32,height:48,channels:3,background:'#24553a'}}).jpeg().withMetadata().toBuffer();
 const upload=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data;

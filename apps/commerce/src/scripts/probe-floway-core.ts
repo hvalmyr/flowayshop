@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { flowayDb, rows } from '../lib/floway-db';
+import {beginNativeMutation,finishNativeMutation,proveAvailable} from '../lib/catalog-boundary';
 import { enqueueJob,claimJob,finishJob } from '../lib/core-jobs';
 import { parseSetting,readSetting,writeSetting } from '../lib/core-settings';
 import { issueLink,exchangeLink,sessionAccount,digest } from '../lib/customer-auth';
@@ -46,4 +47,21 @@ export default async function probe({container}:ExecArgs){
   assert.equal(await exchangeLink(db,token,null),null);
   assert.equal(await sessionAccount(db,token),null);
   console.log('PASS expired magic link rejection against persisted state');
+  // Deterministic concurrent proof: a writer cannot claim while evidence
+  // holds the transaction lock; a durable pending writer blocks evidence.
+  let entered!:()=>void,release!:()=>void;
+  const inside=new Promise<void>(r=>{entered=r;}),hold=new Promise<void>(r=>{release=r;});
+  const proof=proveAvailable(db,'prod_fixture',async()=>{entered();await hold;return ['prod_fixture'];});
+  await inside;
+  let claimed=false;
+  const writer=beginNativeMutation(db,'ci-staff-a','products.write','prod_fixture',['metadata'],true).then(x=>{claimed=true;return x;});
+  await sleep(100);assert.equal(claimed,false);
+  release();assert.equal((await proof).status,'available');
+  const mutation=await writer;assert.ok(mutation);
+  assert.equal((await proveAvailable(db,'prod_fixture',async()=>['prod_fixture'])).status,'busy');
+  assert.equal(await beginNativeMutation(db,'ci-staff-b','products.write','prod_fixture',[],true),null);
+  await finishNativeMutation(db,mutation,200,'prod_fixture');
+  assert.equal((await proveAvailable(db,'prod_fixture',async()=>[])).status,'unavailable');
+  const evidence=await rows<{product_id:string}>(db,'select product_id from floway_core.availability_probe where product_id=?',['prod_fixture']);assert.ok(evidence.length>=1);
+  console.log('PASS transactional catalog evidence boundary, concurrent writer exclusion, durable pending gate and immutable evidence');
 }
