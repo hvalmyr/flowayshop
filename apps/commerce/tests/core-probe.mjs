@@ -28,6 +28,18 @@ const login = async (type, email, password) =>
   (await request(a, '/auth/' + type + '/emailpass', { method:'POST', body:{email,password} })).data.token;
 const staff = await login('user', email, password);
 assert.ok(staff);
+const reader=await login('user','reader@example.invalid',password);
+assert.ok(reader);
+await request(a,'/admin/products',{token:reader});
+await request(a,'/admin/products',{method:'POST',token:reader,body:{title:'Forbidden'},expected:[403]});
+await request(a,'/admin/users',{token:reader,expected:[403]});
+await request(a,'/floway/staff/settings/season',{token:reader,expected:[403]});
+const settingsBefore=(await request(a,'/floway/staff/settings/season',{token:staff})).data.setting;
+const settingValue={mode:'off',startsAt:null,endsAt:null};
+const expectedVersion=settingsBefore?.version??0;
+const edits=await Promise.all([request(a,'/floway/staff/settings/season',{method:'POST',token:staff,body:{value:settingValue,expectedVersion},expected:[200,409]}),request(b,'/floway/staff/settings/season',{method:'POST',token:staff,body:{value:settingValue,expectedVersion},expected:[200,409]})]);
+assert.deepEqual(edits.map(e=>e.status).sort(),[200,409]);
+console.log('PASS server-side role allowlist and settings HTTP optimistic concurrency');
 const admin = async (path, body) => (await request(a, path, { method:body === undefined ? 'GET' : 'POST', body, token:staff })).data;
 await request(a, '/admin/products', {expected:[401,403]});
 const channel = (await admin('/admin/sales-channels', {name:'CI '+suffix})).sales_channel;

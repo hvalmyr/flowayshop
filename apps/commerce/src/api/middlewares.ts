@@ -1,11 +1,16 @@
-import { defineMiddlewares } from '@medusajs/framework/http';
+import { authenticate, defineMiddlewares } from '@medusajs/framework/http';
 import { catalogGate, storeM1Boundary } from '../lib/catalog-gate';
 import { validateProductDetailsWrite } from '../lib/product-details-write';
 
 import { nativeCustomerBoundary } from '../lib/customer-auth-boundary';
 
+import { staffBoundary, denyRbac } from '../lib/staff-http';
+
 export default defineMiddlewares({
   routes: [
+    { matcher: '/admin', middlewares: [authenticate('user',['bearer'],{requireMfa:true}),staffBoundary] },
+    { matcher: '/rbac', middlewares: [denyRbac] },
+    { matcher: '/floway/staff', middlewares: [authenticate('user',['bearer'],{requireMfa:true}),staffBoundary] },
     { matcher: '/auth/customer', middlewares: [nativeCustomerBoundary] },
     { matcher: '/admin/products', method: ['POST'], middlewares: [validateProductDetailsWrite] },
     { matcher: '/admin/products/:id', method: ['POST'], middlewares: [validateProductDetailsWrite] },

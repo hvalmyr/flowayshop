@@ -96,7 +96,7 @@ jobs:
           done
       - run: npm ci --no-audit --no-fund
       - name: RUB and availability contract tests
-        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs
+        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs tests/staff-policy.test.mjs tests/tochka-webhook.test.mjs
       - name: Commerce TypeScript check
         run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate
@@ -163,6 +163,8 @@ jobs:
           export FLOWAY_TEST_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e reader@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa exec ./src/scripts/seed-staff-fixture.ts
           for port in 9000 9001; do
             if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then echo 'Unexpected previous Commerce server'; exit 1; fi
           done
