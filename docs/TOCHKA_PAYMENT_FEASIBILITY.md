@@ -1,0 +1,27 @@
+# Tochka Bank — M1 payment contract feasibility
+Owner-selected provider, 2026-12-16. Documentary compatibility only; no live requests, merchant credentials, or completed payment integration.
+## Medusa 2.24.0 mapping (proposed)
+| Medusa contract | Tochka operation / local rule |
+|---|---|
+| initiatePayment | Create Payment Operation (POST /acquiring/v1.0/payments) or With Receipt (POST /acquiring/v1.0/payments_with_receipt) after fiscal decision. Persist local intent before network; return hosted URL and operationId. |
+| retrievePayment / getPaymentStatus | Get Payment Operation Info (GET /acquiring/v1.0/payments/{operationId}); authenticated canonical server check. |
+| authorizePayment / capturePayment | For ordinary one-stage card/SBP, APPROVED is final provider payment; do not capture twice. AUTHORIZED and Capture Payment belong only to optional two-stage cards, not SBP. |
+| refundPayment | Refund Payment Operation for APPROVED payment, full or partial up to verified remaining amount. Track refund intent and reconcile ambiguous results. |
+| cancelPayment / deletePayment | Never imply cancellation or remote deletion unless bank contract proves it; expire local intent, reject new local checkout, reconcile/refund late payment. |
+| updatePayment | Do not silently change amount on an existing link; version checkout intent, create distinct link only after safe reconciliation. |
+| getWebhookActionAndData | acquiringInternetPayment, text/plain signed JWT. Validate RS256 using bank public key; verify canonical GET and merchant/order/amount/currency before updating. Persist replay evidence. |
+## Requirements and limits
+- Store integer RUB minor units; transform at boundary without floating-point arithmetic; confirm exact provider amount schema with sandbox fixtures. No card data in Floway.
+- Use unique paymentLinkId per immutable local intent. It is not a guarantee of safe duplicate POST/refund retries. Resolve ambiguous operations with Get Payment Operation List/Info and reconciliation. Persist a unique local idempotency key before issuing calls.
+- Signed JWT is not sufficient proof of settlement: require canonical status and exact merchant/operation/amount/currency match. Restrict key retrieval to configured trusted bank endpoint, rotate safely, do not accept keys from webhook.
+- Official sandbox base https://enter.tochka.com/sandbox/v2 and documented public test credential. Responses are static; hosted payment link cannot be used to complete payment. Contract checks may validate shapes only, not payment transitions or refunds. Use deterministic synthetic simulations for lifecycle negatives; actual controlled production acceptance requires separate explicit authorization.
+- Provider choice for 54-FZ receipt service, VAT/receipt items, refund fiscalization, settlement, merchant setup, TLS trust and legal terms remain open. No disabling TLS verification.
+- Existing floway-disabled Medusa adapter remains the only configured provider during M1. No outgoing bank call in runtime/CI. Real API schema probe and provider-specific adapter tests still required for F-04; full integration is C-04.
+## Official references
+- https://developers.tochka.com/docs/tochka-api/internet-acquiring-integration
+- https://developers.tochka.com/docs/tochka-api/pesochnica
+- https://developers.tochka.com/docs/tochka-api/opisanie-metodov/platyozhnye-ssylki
+- https://developers.tochka.com/docs/tochka-api/api/rabota-s-platyozhnymi-ssylkami
+- https://developers.tochka.com/docs/tochka-api/opisanie-metodov/vebhuki
+- https://developers.tochka.com/docs/tochka-api/changelog
+- https://github.com/medusajs/medusa/tree/v2.24.0
