@@ -25,4 +25,3 @@ for color in ['#FAF8F4','#FFFDFB','#2A3125','#E2C6D6','#F3E7ED','#C8281E']:
     assert color in (root/'docs/DESIGN_SYSTEM.md').read_text()
 assert 'PAYMENT_MODE=disabled' in (root/'.env.example').read_text()
 print(f'Foundation documentation/DAG checks passed: {len(tasks)} tasks. Runtime NOT tested.')
-

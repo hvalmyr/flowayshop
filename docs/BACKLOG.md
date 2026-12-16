@@ -34,4 +34,3 @@ Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP
 | Q-03 | P0 | M6 | Q-02 | Commercial approval | Owner/legal/merchant/hosting approval, fiscal checks, no live launch without explicit permission | OPEN |
 | Q-04 | P1 | M6 | Q-02,U-02,W-02,A-03,A-05 | Full 1.0 acceptance | All P1 plus P0 evidence, accessibility/performance/visual review and signed release scope | OPEN |
 | A-06 | P2 | M6 | A-02 | Optional AI descriptions | Opt-in, human review and no PII/provider cost without consent | OPEN |
-
