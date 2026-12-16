@@ -41,6 +41,26 @@ const expectedVersion=settingsBefore?.version??0;
 const edits=await Promise.all([request(a,'/floway/staff/settings/season',{method:'POST',token:staff,body:{value:settingValue,expectedVersion},expected:[200,409]}),request(b,'/floway/staff/settings/season',{method:'POST',token:staff,body:{value:settingValue,expectedVersion},expected:[200,409]})]);
 assert.deepEqual(edits.map(e=>e.status).sort(),[200,409]);
 console.log('PASS server-side role allowlist and settings HTTP optimistic concurrency');
+const additionalSettings=[
+  ['delivery',{enabled:true,minimumOrderMinor:400000,zones:[{id:'fixture',name:'Fixture',feeMinor:null,quoteRequired:true}]},{enabled:true,minimumOrderMinor:0.1,zones:[]}],
+  ['pickup',{enabled:true,address:'Synthetic pickup',instructions:'Fixture'},{enabled:true,address:'',instructions:''}],
+  ['promotions',{enabled:false,promotionIds:[]},{enabled:true,promotionIds:['not-a-promotion']}],
+  ['banners',{items:[{id:'fixture',title:'Fixture',text:'Plain text',assetId:null,enabled:false}]},{items:[{id:'fixture',title:'Fixture',text:'',assetId:'../../secret',enabled:true}]}],
+  ['collections',{items:[]},{items:[{collectionId:'bad',enabled:true}]}],
+  ['contacts',{name:'Fixture',email:'fixture@example.invalid',phone:'+70000000000',address:'Fixture'},{name:'Fixture',email:'fixture@example.invalid',phone:'+70000000000',address:'Fixture',secret:'no'}],
+  ['delivery_payment_page',{text:'Fixture'},{text:42}],
+];
+for(const [setting,valid,invalid] of additionalSettings){
+  const path='/floway/staff/settings/'+setting;
+  await request(a,path,{token:reader,expected:[403]});
+  const before=(await request(a,path,{token:staff})).data.setting,expectedVersion=before?.version??0;
+  await request(a,path,{method:'POST',token:staff,body:{value:invalid,expectedVersion},expected:[400]});
+  const saved=(await request(a,path,{method:'POST',token:staff,body:{value:valid,expectedVersion}})).data.setting;
+  assert.equal(saved.version,expectedVersion+1);
+  assert.deepEqual((await request(b,path,{token:staff})).data.setting,saved);
+  await request(b,path,{method:'POST',token:staff,body:{value:valid,expectedVersion},expected:[409]});
+}
+console.log('PASS typed delivery, pickup, promotion references, banner, collection and page settings with cross-worker version conflicts');
 const admin = async (path, body) => (await request(a, path, { method:body === undefined ? 'GET' : 'POST', body, token:staff })).data;
 await request(a, '/admin/products', {expected:[401,403]});
 const channel = (await admin('/admin/sales-channels', {name:'CI '+suffix})).sales_channel;

@@ -2,7 +2,7 @@ import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNext
 import { flowayDb,rows } from './floway-db';
 import { permitted } from './staff-policy';
 import type { StaffRole } from './staff-policy';
-import { parseSetting,readSetting,writeSetting } from './core-settings';
+import { isSettingKey,parseSetting,readSetting,writeSetting } from './core-settings';
 import type { SettingKey } from './core-settings';
 
 const pathOf=(req:MedusaRequest)=>req.originalUrl.split('?')[0];
@@ -28,7 +28,7 @@ export async function staffBoundary(req:MedusaRequest,res:MedusaResponse,next:Me
 export function denyRbac(_req:MedusaRequest,res:MedusaResponse){res.status(403).json({message:'Forbidden'});}
 function key(req:MedusaRequest):SettingKey|null{
   const k=req.params.key;
-  return k==='season'||k==='contacts'||k==='delivery_payment_page'?k:null;
+  return isSettingKey(k)?k:null;
 }
 export async function getSetting(req:MedusaRequest,res:MedusaResponse){
   const k=key(req);if(!k){res.status(404).json({message:'Not found'});return;}

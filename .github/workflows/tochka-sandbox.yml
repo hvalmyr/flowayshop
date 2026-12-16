@@ -1,0 +1,25 @@
+name: Tochka static sandbox shape
+on:
+  push:
+    branches: [core/m1]
+    paths:
+      - '.github/workflows/tochka-sandbox.yml'
+      - 'apps/commerce/tests/tochka-sandbox-probe.mjs'
+      - 'apps/commerce/src/lib/tochka-contract.ts'
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.24.0'
+      - name: Static synthetic shape only
+        working-directory: apps/commerce
+        env:
+          PAYMENT_MODE: disabled
+          FLOWAY_TOCHKA_SANDBOX_PROBE: '1'
+        run: node tests/tochka-sandbox-probe.mjs

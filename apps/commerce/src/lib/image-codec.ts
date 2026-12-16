@@ -10,7 +10,7 @@ function sniff(bytes:Buffer):'jpeg'|'png'|'webp'{
   throw new InvalidImage();
 }
 export function decodeUpload(value:unknown):Buffer{
-  if(typeof value!=='string'||value.length>Math.ceil(MAX_IMAGE_BYTES/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))throw new InvalidImage();
+  if(typeof value!=='string'||value.length>Math.ceil(MAX_IMAGE_BYTES/3)*4||value.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))throw new InvalidImage();
   const bytes=Buffer.from(value,'base64');
   if(bytes.toString('base64')!==value)throw new InvalidImage();
   sniff(bytes);return bytes;
