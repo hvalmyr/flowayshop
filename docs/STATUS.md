@@ -1,8 +1,8 @@
 # Status
-2026-12-16 — Revision 3: independent review 6379468207 REJECT on 4ee332e. HIGH-02 / MEDIUM-03 remediation in progress. Native validation precedes gate, serialized pre-entry checks distinguish proven no-op from unknown native results; offline recovery and regression evidence pending exact CI. F-04/F-05/F-06 PARTIAL; M2 gated; no merge.
+2026-12-16 — Revision 3: HIGH-02 / MEDIUM-03 from review 6379468207 remediated. Exact runtime 1e715fdf478b3b0a664ca373f63128aef08fcb08, 5/5 CI success, 29/29 unit tests and two-worker HTTP pre-entry rejection, unknown-outcome retention and audited offline recovery/restart passed in both commerce jobs. F-04/F-05/F-06 technical DONE; independent HIGH-review PENDING. Closure changes only documentation; exact closure CI required. M2 gated; no merge.
 
 ## Current M1 evidence
-See [M1_REVIEW.md](M1_REVIEW.md) current remediation evidence for precise runtime tree, five runs, jobs, test mapping and scope limits. Accepted M0 3/26 P0 (11.5%); M1 remediation pending exact CI and independent review.
+See [M1_REVIEW.md](M1_REVIEW.md) current remediation evidence for precise runtime tree, five runs, jobs, test mapping and scope limits. Technical completion 6/26 P0 (23.1%), accepted M0 3/26 (11.5%); independent Revision 3 review pending.
 
 ## Historical implementation record (superseded by current status above)
 
