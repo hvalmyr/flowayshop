@@ -1,5 +1,9 @@
 # M1 Core — independent HIGH-review handoff
 
+## Revision 3 remediation
+Review [6379468207](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379468207): HIGH-01/MEDIUM-01/02 resolved, HIGH-02 and MEDIUM-03 open. Route-specific guard after native validation, pre-workflow no-op under active marker, conservative unknown outcome after native entry, offline recovery with evidence. Exact CI pending; earlier evidence historical. See CATALOG_RECOVERY.md.
+
+
 ## Current remediation evidence — repeat HIGH-review
 
 Prior independent review [6379199231](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379199231) REJECT on 29d18b7. Runtime candidate `48cb5675e14a79fec3785e8b1a0c7dbb0cf7562b`, tree `45a680fe64779d3733e4ca841eb55fed9e912646`. Exact 5/5 completed success: [push Foundation](https://github.com/hvalmyr/flowayshop/actions/runs/49891469756), [push Core](https://github.com/hvalmyr/flowayshop/actions/runs/49891469817), [PR Foundation](https://github.com/hvalmyr/flowayshop/actions/runs/49891494726), [PR Core](https://github.com/hvalmyr/flowayshop/actions/runs/49891494729), [static sandbox](https://github.com/hvalmyr/flowayshop/actions/runs/49891469759). Commerce jobs 153753318739 / 153753400560: 29/29 unit tests and real two-worker integration. Closure is documentation only; independently verify its exact tree and CI, not just these ancestor results.

@@ -1,8 +1,8 @@
 # Status
-2026-12-16 — M1 independent HIGH-review 6379199231 REJECT on 29d18b7. Remediation HIGH-01 and MEDIUM-01/02/03 implemented and exact runtime candidate 48cb5675e14a79fec3785e8b1a0c7dbb0cf7562b verified 5/5 CI PASS, 29/29 unit tests and new integration regressions. F-04/F-05/F-06 technical DONE; independent repeat HIGH-review PENDING. This documentation-only closure requires its own exact CI; PR #2 and development record the final SHA and runs. M2 gated; no merge.
+2026-12-16 — Revision 3: independent review 6379468207 REJECT on 4ee332e. HIGH-02 / MEDIUM-03 remediation in progress. Native validation precedes gate, serialized pre-entry checks distinguish proven no-op from unknown native results; offline recovery and regression evidence pending exact CI. F-04/F-05/F-06 PARTIAL; M2 gated; no merge.
 
 ## Current M1 evidence
-See [M1_REVIEW.md](M1_REVIEW.md) current remediation evidence for precise runtime tree, five runs, jobs, test mapping and scope limits. Technical backlog completion 6/26 P0 (23.1%), accepted M0 3/26 (11.5%) pending independent M1 review.
+See [M1_REVIEW.md](M1_REVIEW.md) current remediation evidence for precise runtime tree, five runs, jobs, test mapping and scope limits. Accepted M0 3/26 P0 (11.5%); M1 remediation pending exact CI and independent review.
 
 ## Historical implementation record (superseded by current status above)
 

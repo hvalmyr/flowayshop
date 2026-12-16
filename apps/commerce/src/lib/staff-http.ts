@@ -1,5 +1,5 @@
 import type {IAuthModuleService} from '@medusajs/framework/types';
-import {Modules} from '@medusajs/framework/utils';
+import {Modules,ContainerRegistrationKeys} from '@medusajs/framework/utils';
 import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNextFunction } from '@medusajs/framework/http';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {beginNativeMutation,finishNativeMutation,proveAvailable} from './catalog-boundary';
@@ -39,49 +39,81 @@ export async function staffBoundary(req:MedusaRequest,res:MedusaResponse,next:Me
     const body=req.body as Record<string,unknown>|undefined;
     if(body?.type!=='publishable'){res.status(403).json({message:'Forbidden'});return;}
   }
-  if(req.method==='POST'&&path.startsWith('/admin/')){
-    const parts=path.split('/'),group=parts[2];
-    const guarded=group==='products'||group==='product-categories'||group==='sales-channels'||group==='regions'||group==='api-keys';
-    // Reject our own validation errors before creating a pending native operation.
-    if(group==='products'){
-      let validated=false;
-      await validateProductDetailsWrite(req,res,()=>{validated=true;});
-      if(!validated)return;
-    }
-    const entity=parts[3]??group;
-    // Allowlisted top-level field names only, never values, nested metadata,
-    // secret names, tokens, addresses or customer content.
-    const safeFields=new Set(['title','name','description','status','handle','metadata','categories','variants','options','is_active','is_internal','parent_category_id','rank','sales_channels','countries','currency_code','type','add','remove','images','thumbnail','collection_id','origin_country','length']);
-    const body=req.body as Record<string,unknown>|undefined;
-    const keys=Object.keys(body??{}).filter(k=>safeFields.has(k)).sort();
-    const db=flowayDb(req.scope);
-    let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,guarded);
-    // Briefly tolerate the normal previous response-finish audit commit.
-    for(let i=0;!operation&&i<20;i++){await sleep(50);operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,guarded);}
-    if(!operation){res.status(409).json({message:'Catalog mutation pending'});return;}
-    const pending=operation;let resultEntity:string|null=null;
-    const originalJson=res.json.bind(res);
-    res.json=((body:unknown)=>{
-      if(body&&typeof body==='object'){
-        const data=body as Record<string,unknown>;
-        const candidate=data.product??data.product_category??data.sales_channel??data.region??data.api_key;
-        if(candidate&&typeof candidate==='object'){
-          const id=(candidate as Record<string,unknown>).id;
-          if(typeof id==='string'&&/^[A-Za-z0-9_]{1,120}$/.test(id))resultEntity=id;
-        }
-      }
-      return originalJson(body);
-    }) as typeof res.json;
-    res.once('finish',()=>{
-      void finishNativeMutation(db,pending,res.statusCode,resultEntity).catch(()=>{
-        // A pending guarded mutation blocks payable evidence until verified
-        // recovery. Do not silently release on an audit/storage error.
-        console.error('Native mutation audit completion failed',pending.id);
-      });
-    });
-  }
   next();
 }
+
+// Exact POST middleware, ordered after native Medusa body/query validation.
+// All admitted native writes participate; an absent validated body fails closed
+// BEFORE claiming the gate. The global staffBoundary has already authorized.
+export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,next:MedusaNextFunction){
+  const path=pathOf(req),parts=path.split('/'),group=parts[2],entity=parts[3]??group;
+  const auth=(req as AuthenticatedMedusaRequest).auth_context;
+  if(!auth?.actor_id||req.method!=='POST'||!permitted('owner',req.method,path)){
+    res.status(403).json({message:'Forbidden'});return;
+  }
+  if(!req.validatedBody||typeof req.validatedBody!=='object'||Array.isArray(req.validatedBody)){
+    res.status(400).json({message:'Native validation required'});return;
+  }
+  const db=flowayDb(req.scope);
+  const safeFields=new Set(['title','name','description','status','handle','metadata','categories','variants','options','is_active','is_internal','parent_category_id','rank','sales_channels','countries','currency_code','type','add','remove','images','thumbnail','collection_id','origin_country','length']);
+  const keys=Object.keys(req.validatedBody as Record<string,unknown>).filter(k=>safeFields.has(k)).sort();
+  let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true);
+  for(let i=0;!operation&&i<20;i++){await sleep(50);operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true);}
+  if(!operation){res.status(409).json({message:'Catalog mutation pending'});return;}
+  const pending=operation;
+  // Until next() enters the native handler, no native write is possible. Capture
+  // our validation responses and commit the proven no-op before sending them.
+  let rejection:{status:number;body:unknown}|null=null;
+  const originalJson=res.json.bind(res);
+  res.json=((body:unknown)=>{rejection={status:res.statusCode,body};return res;}) as typeof res.json;
+  try{
+    if(parts[3]){
+      const query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
+      const nativeEntity=group==='products'?'product':group==='product-categories'?'product_category':'api_key';
+      const fields=group==='api-keys'?['id','type']:['id'];
+      const found=await query.graph({entity:nativeEntity,fields,filters:{id:entity}});
+      const row=found.data[0] as {id?:string;type?:string}|undefined;
+      if(found.data.length!==1||row?.id!==entity)res.status(404).json({message:'Not found'});
+      else if(group==='api-keys'&&row.type!=='publishable')res.status(400).json({message:'Publishable key required'});
+    }
+    if(!rejection&&group==='products'){
+      let validated=false;
+      await validateProductDetailsWrite(req,res,()=>{validated=true;});
+      if(!validated&&!rejection)throw new Error('Missing product validation outcome');
+    }
+  }catch(error){
+    // Exception before native entry is also a proven no-op. No guess from HTTP status.
+    res.json=originalJson;
+    await finishNativeMutation(db,pending,500,null,true);
+    throw error;
+  }
+  res.json=originalJson;
+  const denied=rejection as {status:number;body:unknown}|null;
+  if(denied){
+    await finishNativeMutation(db,pending,denied.status,null,true);
+    res.status(denied.status).json(denied.body);return;
+  }
+  let resultEntity:string|null=null;
+  res.json=((body:unknown)=>{
+    if(body&&typeof body==='object'){
+      const data=body as Record<string,unknown>;
+      const candidate=data.product??data.product_category??data.sales_channel??data.region??data.api_key;
+      if(candidate&&typeof candidate==='object'){
+        const id=(candidate as Record<string,unknown>).id;
+        if(typeof id==='string'&&/^[A-Za-z0-9_]{1,120}$/.test(id))resultEntity=id;
+      }
+    }
+    return originalJson(body);
+  }) as typeof res.json;
+  res.once('finish',()=>{
+    void finishNativeMutation(db,pending,res.statusCode,resultEntity).catch(()=>{
+      console.error('Native mutation audit completion failed',pending.id);
+    });
+  });
+  // From here on, every non-success is uncertain unless reconciled offline.
+  next();
+}
+
 export function denyRbac(_req:MedusaRequest,res:MedusaResponse){res.status(403).json({message:'Forbidden'});}
 function key(req:MedusaRequest):SettingKey|null{
   const k=req.params.key;

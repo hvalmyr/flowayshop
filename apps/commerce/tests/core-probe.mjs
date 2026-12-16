@@ -4,6 +4,8 @@ import { randomUUID,createHash } from 'node:crypto';
 import { spawn,spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import pg from 'pg';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {enroll} from './staff-mfa-helper.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { minorToRub, rubToMinor } from '../src/lib/rub.ts';
@@ -94,6 +96,27 @@ const productBody = (status, visible=true, categoryId=child.id, label=status) =>
   sales_channels:[{id:channel.id}]
 });
 const product=(await admin('/admin/products',productBody('published'))).product;
+// Real native pre-workflow validation failures must not strand the shared gate.
+const missing='prod_'+randomUUID().replaceAll('-','');
+await request(a,'/admin/products/'+missing,{method:'POST',token:staff,body:{title:'Missing fixture'},expected:[404]});
+await request(b,'/store/products/'+product.id+'?fields=id',{key});
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title}});
+await request(a,'/admin/products',{method:'POST',token:staff,body:{title:123},expected:[400]});
+await request(b,'/store/products/'+product.id+'?fields=id',{key});
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title}});
+const rejected=(await request(a,'/floway/staff/probes/audit',{token:staff})).data.audit;
+assert.ok(rejected.some(x=>x.entity===missing&&x.result==='rolled_back'&&x.change.httpStatus===404));
+const checkGate=new pg.Client({connectionString:process.env.DATABASE_URL});await checkGate.connect();
+try{
+  // Wait for the last ordinary success audit completion, then assert no marker.
+  for(let i=0;i<30;i++){
+    const row=(await checkGate.query('select active from floway_core.catalog_boundary where id=1')).rows[0];
+    if(row.active===null)break;
+    await sleep(50);
+  }
+  assert.equal((await checkGate.query('select active from floway_core.catalog_boundary where id=1')).rows[0].active,null);
+}finally{await checkGate.end();}
+console.log('PASS real HTTP missing product and native validation rejection leave catalog and writes available');
 const tracked=productBody('draft',true,child.id,'tracked');
 tracked.variants[0].manage_inventory=true;
 await request(a,'/admin/products',{method:'POST',token:staff,body:tracked,expected:[400]});
@@ -311,3 +334,30 @@ try {
   assert.ok(passed,'SvelteKit server must reach real Medusa Store API');
   console.log('PASS SvelteKit BFF Store API integration');
 } finally {storefront.kill();}
+
+// Trigger a real native workflow rejection (duplicate handle) after the
+// guard admits a valid body. The wrapper has no authoritative rollback
+// signal, so conservatively retain uncertainty until offline reconciliation.
+const duplicate=productBody('draft',true,child.id,'duplicate-handle');
+duplicate.handle=product.handle;
+await request(a,'/admin/products',{method:'POST',token:staff,body:duplicate,expected:[400,409,422,500]});
+const evidenceDb=new pg.Client({connectionString:process.env.DATABASE_URL});await evidenceDb.connect();
+let pending;
+try{
+  for(let i=0;i<40;i++){
+    pending=(await evidenceDb.query("select b.active::text as id,b.version::text,a.result,a.action,a.entity from floway_core.catalog_boundary b join floway_core.audit a on a.id=b.active where b.id=1")).rows[0];
+    if(pending?.result==='failed_or_unknown')break;
+    await sleep(50);
+  }
+  assert.equal(pending?.result,'failed_or_unknown');
+  assert.equal(pending.action,'products.write');
+  assert.equal((await evidenceDb.query('select count(*)::int as n from product where handle=$1 and deleted_at is null',[product.handle])).rows[0].n,1);
+}finally{await evidenceDb.end();}
+for(const base of [a,b]){
+  await request(base,'/store/products/'+product.id+'?fields=id',{key,expected:[503]});
+  await request(base,'/floway/images/'+retry.id,{expected:[503]});
+  await request(base,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title},expected:[409]});
+  await request(base,proofPath,{method:'POST',token:staff,body:{productId:product.id},expected:[409]});
+}
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff}),{mode:0o600,flag:'wx'});
+console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');
