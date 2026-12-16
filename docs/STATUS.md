@@ -9,4 +9,7 @@
 - This documentation-only closure must itself have green exact-commit CI before core implementation; do not infer that result from parent runs.
 
 ## Core
-Owner provisionally accepts Medusa 2.24.0, Medusa + SvelteKit, canonical backlog 32 tasks (26 P0 / 5 P1 / 1 P2). Original 88-item source is unavailable; restore traceability when supplied, without blocking M1 solely on that gap. Redis, server role isolation (no enterprise license assumed), inventory concurrency, RUB, payment adapter, durable storage/jobs/settings and admin bulk extensibility remain unproven. No live payments, production, real customer data or paid resources.
+Owner provisionally accepts Medusa 2.24.0, Medusa + SvelteKit, canonical backlog 32 tasks (26 P0 / 5 P1 / 1 P2). Original 88-item source is unavailable; restore traceability when supplied, without blocking M1 solely on that gap. Redis, server role isolation (no enterprise license assumed), manual availability enforcement, customer magic-link feasibility, RUB, payment adapter, durable storage/jobs/settings and admin bulk extensibility remain unproven. No live payments, production, real customer data or paid resources.
+
+## Product specification revision — 2026-12-16
+Owner-approved product scope in PRODUCT_SCOPE_1_0.md; synchronized requirements/backlog/model/acceptance/ADR. No code implemented or task marked DONE by this revision. Existing F-03 evidence applies only to its recorded runtime candidate; exact new commit CI still to be checked. M1 gates now reflect manual visibility and customer magic links. Detailed bulk workflow pending discussion. No merge, production or additional milestone authorization.

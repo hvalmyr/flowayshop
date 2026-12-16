@@ -7,4 +7,7 @@
 - https://nebuket.shop/delivery : minimum 4000 RUB net of discounts excluding delivery (checkout); within MKAD 1000 RUB, outside 1000 + manager-agreed supplement; daily handling 09–19 Moscow, delivery 10–23; after 13 next day; outside business hours not before noon; times individually negotiated; recipient absent means paid repeat trip; transport box with water; pickup Novinsky 18B after online payment. Free secateur default opt-in with opt-out on current site; new UI must preserve choice; card message supported.
 - https://nebuket.shop/contacts : public contact page, footer ООО МЭДЖИК ГАРДЕН, +7 (925) 104-22-77, nebuket.shop@yandex.ru. Verify current legal seller, contacts and consent text before launch.
 ## Unconfirmed
-Payment provider/receipt scheme, promo validity, delivery boundary/time slots/capacity, refund terms, stock unit/SKU mapping, decor link, legal texts, actual product export and image rights. New seasonal/accessories categories proposed, not source-confirmed. All business settings versioned/editable; never charge an unapproved out-of-MKAD quote.
+Payment provider/receipt scheme, promo validity, delivery boundary/time slots/capacity, refund terms, product units/source identifiers, decor link, legal texts, actual product export and image rights. Initial categories and launch visibility are owner-approved in PRODUCT_SCOPE_1_0; actual source assortment remains unverified. All business settings versioned/editable; never charge an unapproved out-of-MKAD quote.
+
+## Owner-approved launch scope
+See [PRODUCT_SCOPE_1_0.md](PRODUCT_SCOPE_1_0.md) for the 2026-12-16 product decisions, which supersede earlier assumptions about inventory, customer passwords and P1 release scope. Source audit above is historical evidence, not current requirements.
