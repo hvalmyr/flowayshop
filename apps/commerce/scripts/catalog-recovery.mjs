@@ -37,7 +37,7 @@ try{
  const snapshot={...gate,nativeSha256:hash.digest('hex'),nonterminalWorkflows:open};
  await alone();
  if(command==='inspect'){
-   await db.query('rollback');console.log(JSON.stringify(snapshot)); 
+   await db.query('rollback');console.log(JSON.stringify(snapshot));
  }else{
    const evidence=JSON.parse(await readFile(file,'utf8'));
    // Human review is required; digest binds the reviewed native state to the
