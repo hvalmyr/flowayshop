@@ -34,4 +34,11 @@ const challenge=(await request(b,'/auth/user/emailpass',{method:'POST',body:{ema
 assert.equal(challenge.mfa_required,true);
 const recovered=(await request(a,'/auth/mfa/challenges/'+challenge.mfa_challenge.id+'/verify',{method:'POST',token:challenge.token,body:{method:'recovery_code',code:codes[0]}})).data;
 await request(b,'/admin/products',{token:recovered.token});
+await request(b,'/auth/mfa/challenges/'+challenge.mfa_challenge.id+'/verify',{method:'POST',token:challenge.token,body:{method:'recovery_code',code:codes[0]},expected:[400,401,403]});
+const second=(await request(a,'/auth/user/emailpass',{method:'POST',body:{email,password:next}})).data;
+await request(b,'/auth/mfa/challenges/'+second.mfa_challenge.id+'/verify',{method:'POST',token:second.token,body:{method:'recovery_code',code:codes[0]},expected:[400,401,403]});
+const another=(await request(b,'/auth/mfa/challenges/'+second.mfa_challenge.id+'/verify',{method:'POST',token:second.token,body:{method:'recovery_code',code:codes[1]}})).data;
+await request(a,'/admin/products',{token:another.token});
+for(let i=0;i<5;i++)await request(i%2?a:b,'/auth/user/emailpass',{method:'POST',body:{email:'unknown-staff@example.invalid',password:'incorrect-fixture'},expected:[401]});
+await request(a,'/auth/user/emailpass',{method:'POST',body:{email:'unknown-staff@example.invalid',password:'incorrect-fixture'},expected:[429]});
 console.log('PASS native staff reset delivery, single-use concurrent reset, old credential revocation and MFA recovery code');

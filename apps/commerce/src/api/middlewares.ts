@@ -13,6 +13,7 @@ export default defineMiddlewares({
     { matcher: '/rbac', middlewares: [denyRbac] },
     { matcher: '/floway/staff', middlewares: [authenticate('user',['bearer'],{requireMfa:true}),staffBoundary] },
     { matcher: '/auth', middlewares: [nativeAuthGate] },
+    { matcher: '/auth/mfa', middlewares: [authenticate('user',['bearer'],{allowUnregistered:true,requireMfa:false})] },
     { matcher: '/admin/products', method: ['POST'], middlewares: [validateProductDetailsWrite] },
     { matcher: '/admin/products/:id', method: ['POST'], middlewares: [validateProductDetailsWrite] },
     { matcher: '/store', middlewares: [storeM1Boundary] },

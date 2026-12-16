@@ -1,4 +1,4 @@
-import type { ExecArgs,IUserModuleService } from '@medusajs/framework/types';
+import type { ExecArgs,IUserModuleService,ICustomerModuleService } from '@medusajs/framework/types';
 import { Modules } from '@medusajs/framework/utils';
 import { flowayDb } from '../lib/floway-db';
 import assert from 'node:assert/strict';
@@ -9,5 +9,7 @@ export default async function seed({container}:ExecArgs){
     const entries=await users.listUsers({email});assert.equal(entries.length,1);
     await db.raw('insert into floway_core.staff_role(actor_id,role,active) values(?,?,true) on conflict(actor_id) do update set role=excluded.role,active=true',[entries[0].id,role]);
   }
-  console.log('PASS synthetic staff role seed');
+  const customers=container.resolve<ICustomerModuleService>(Modules.CUSTOMER);
+  await customers.createCustomers({email:'unrelated@example.invalid',first_name:'Unrelated native fixture',has_account:true,metadata:{floway_account_id:'unrelated'}});
+  console.log('PASS synthetic staff role seed and unrelated native customer fixture');
 }

@@ -39,5 +39,17 @@ for(let i=0;i<5;i++)assert.equal((await request(i%2?a:b,'request',{email})).stat
 assert.ok((await mailTokens(email)).length<=3);
 const nextToken=(await mailTokens(email)).find(t=>t!==token);assert.ok(nextToken);
 const relogin=await request(a,'consume',{token:nextToken});assert.equal(relogin.status,200);assert.equal(relogin.data.customerId,me.data.customerId);
-console.log('PASS stable native customer association, no staff access via buyer cookie');
+const secondEmail='second-'+randomUUID()+'@example.invalid';
+assert.equal((await request(b,'request',{email:secondEmail,registration})).status,202);
+const [secondToken]=await mailTokens(secondEmail);
+const other=await request(a,'consume',{token:secondToken});assert.equal(other.status,200);
+assert.notEqual(other.data.customerId,me.data.customerId);
+assert.notEqual(other.data.account.id,me.data.account.id);
+const otherCookie=other.cookie.split(';')[0];
+assert.equal((await request(b,'me',undefined,otherCookie)).data.account.email,secondEmail);
+assert.equal((await request(b,'me',undefined,relogin.cookie.split(';')[0])).data.account.email,email);
+assert.equal((await request(a,'request',{email:'unrelated@example.invalid',registration})).status,202);
+const [unrelatedToken]=await mailTokens('unrelated@example.invalid');
+const collision=await request(b,'consume',{token:unrelatedToken});assert.equal(collision.status,409);assert.equal(collision.cookie,null);
+console.log('PASS stable native customer association, separate accounts, no adoption by email and no staff access via buyer cookie');
 console.log('PASS two-worker magic-link registration, atomic replay rejection, secure session, CSRF, revocation and distributed rate limiting');

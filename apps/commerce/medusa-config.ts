@@ -22,6 +22,7 @@ if (process.env.NODE_ENV === 'production' && process.env.FLOWAY_FOUNDATION_BUILD
 
 module.exports = defineConfig({
   modules: [
+    { resolve:'@medusajs/medusa/caching',options:{in_memory:{enable:false},providers:[{resolve:'@medusajs/medusa/caching-redis',id:'caching-redis',is_default:true,options:{redisUrl:required('REDIS_URL'),prefix:'floway-cache:'}}]} },
     { resolve: '@medusajs/medusa/auth', options: { providers:[{resolve:'@medusajs/medusa/auth-emailpass',id:'emailpass'}], mfa:{encryption_key:secret('MFA_ENCRYPTION_KEY'),disable_policy:'challenge'} } },
     { resolve: '@medusajs/medusa/locking', options: { providers: [
       { resolve: '@medusajs/medusa/locking-redis', id: 'locking-redis', is_default: true, options: { redisUrl: required('REDIS_URL') } }

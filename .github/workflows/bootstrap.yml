@@ -78,6 +78,7 @@ jobs:
       FLOWAY_S3_SECRET_KEY: floway_disposable_fixture_only
       FLOWAY_S3_BUCKET: floway-m1
       MEDUSA_DISABLE_TELEMETRY: 'true'
+      MEDUSA_FF_CACHING: 'true'
       NODE_ENV: development
       CI: 'true'
     steps:
