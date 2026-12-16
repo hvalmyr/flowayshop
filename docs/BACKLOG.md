@@ -1,0 +1,37 @@
+# Backlog
+Canonical IDs. P0 launch mandatory; P1 full 1.0; P2 later. Milestones in ROADMAP. DONE means documented evidence only; F-03 stays open until actual green runtime checks.
+
+| ID | Priority | Milestone | Dependencies | Task | Acceptance | Status |
+|---|---|---|---|---|---|---|
+| F-01 | P0 | M0 | - | Source and preflight | Both sites reviewed, source rules separated, initial files preserved | DONE |
+| F-02 | P0 | M0 | F-01 | Design, product, ADR, model and backlog | Docs cover scope, risks, flows and DAG | DONE |
+| F-03 | P0 | M0 | F-02 | Runnable scaffold and baseline CI | Pinned lockfile, clean install/check/build, exact commit CI green | OPEN |
+| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, inventory concurrency and adapter feasibility proven | OPEN |
+| F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, recovery, rate limits, denied cross-role calls, audited mutations | OPEN |
+| F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | OPEN |
+| D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | OPEN |
+| S-01 | P0 | M2 | D-01,F-06 | Home/catalog/categories/product gallery | Dynamic published-only content, responsive 2:3 images, empty/error states | OPEN |
+| S-02 | P1 | M2 | S-01 | Search/filter/sort/favourites | Query and URL persist, results accurate, guest favourites survive reload | OPEN |
+| S-03 | P0 | M2 | S-01 | Info/contacts/SEO | Verified pages, links, metadata, canonical/sitemap/robots | OPEN |
+| A-01 | P0 | M3 | F-05,F-06 | Admin catalog and inventory | Role-gated CRUD categories, photos, price, stock, visibility/drafts/duplicate; no negative stock | OPEN |
+| A-02 | P0 | M3 | A-01 | Bulk photo workflow | 50-image staged batch, group/main, edits, mass category/price, retry, draft, safe publish, mobile | OPEN |
+| A-03 | P1 | M3 | A-02 | CSV/XLSX import/export | Roundtrip valid rows, rejected formulas/invalid rows, no duplicates | OPEN |
+| A-04 | P0 | M3 | A-01 | Order/customer/settings admin | Role-limited order/customer views, transitions, delivery/promo/season config and audit | OPEN |
+| A-05 | P1 | M3 | A-04 | Statistics | Basic order/sales metrics match source and exclude unauthorized PII | OPEN |
+| C-01 | P0 | M4 | S-01,A-01 | Persistent cart and pricing | Server recalculates quantity/discount/minimum; persistence and stock checks | OPEN |
+| C-02 | P0 | M4 | C-01,A-04 | Guest checkout and delivery | Buyer/recipient, slot/pickup, quote acceptance, cutoff, card/secateur/consent; no unapproved charge | OPEN |
+| C-03 | P0 | M4 | C-02 | Reservation and order lifecycle | Atomic last-unit race, expiry, cancellation and immutable snapshots | OPEN |
+| C-04 | P0 | M4 | C-03 | Sandbox payment, refunds and reconciliation | Authenticated canonical verification, idempotency, late events, fiscal sandbox and refunds | OPEN |
+| C-05 | P0 | M4 | C-04 | Notifications and order status | Durable deduplicated notices, guest scoped status, no PII leaks | OPEN |
+| U-01 | P1 | M4 | F-05,C-05 | Customer account | Login/register/reset/logout, own profile/history/status, IDOR tests | OPEN |
+| U-02 | P1 | M4 | U-01,S-02 | Address/favourites/reorder | Own address CRUD, favourites sync, current price/stock on reorder | OPEN |
+| W-01 | P1 | M5 | D-01,A-04 | Swiss Winter theme | Seasonal collection/typography/banner flakes/edges, auto-end, no global overlay | OPEN |
+| W-02 | P1 | M5 | W-01 | Snow logo | Active time persistence/reset, contour snow, readable, keyboard/mobile/reduced motion/off | OPEN |
+| M-01 | P0 | M6 | F-02 | Verified source export and content rights | Owner-approved SKU export, contact/terms/photo rights and map | OPEN |
+| M-02 | P0 | M6 | M-01,A-02,Q-01 | Staging migration | Draft import/reconcile SKU stock, image/URL QA, rollback tested | OPEN |
+| Q-01 | P0 | M6 | C-04,C-05,S-03 | Security and end-to-end gates | All mandatory negative and positive P0 tests pass, actual CI and audit evidence | OPEN |
+| Q-02 | P0 | M6 | M-02,Q-01 | Deployment and restore rehearsal | Clean deployment, TLS, backup/restore and rollback verified, monitor/reconcile | OPEN |
+| Q-03 | P0 | M6 | Q-02 | Commercial approval | Owner/legal/merchant/hosting approval, fiscal checks, no live launch without explicit permission | OPEN |
+| Q-04 | P1 | M6 | Q-02,U-02,W-02,A-03,A-05 | Full 1.0 acceptance | All P1 plus P0 evidence, accessibility/performance/visual review and signed release scope | OPEN |
+| A-06 | P2 | M6 | A-02 | Optional AI descriptions | Opt-in, human review and no PII/provider cost without consent | OPEN |
+

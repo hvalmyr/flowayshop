@@ -1,0 +1,17 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.svelte-kit/
+dist/
+build/
+.medusa/
+coverage/
+playwright-report/
+test-results/
+__pycache__/
+*.pem
+*.key
+*.dump
+backups/
+

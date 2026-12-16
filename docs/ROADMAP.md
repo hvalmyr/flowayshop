@@ -1,0 +1,4 @@
+# Roadmap
+M0 foundation (2–4h estimate); M1 core (4–8h); M2 storefront (6–12h); M3 administration + bulk (8–16h); M4 commerce (10–20h); M5 winter (3–6h); M6 migration/security/release (6–12h). Single-engineer estimate 39–78h excluding owner/provider delays; P0 alone approximately 30–55h, not credible as safe commercial launch in 24h. Estimates not commitments.
+Critical path F-03→F-04→D-01→S-01→A-01→A-02→C-01→C-02→C-03→C-04→Q-01→M-02→Q-02→Q-03. M2/M3 can overlap after core; M5 can overlap after design/settings; account after auth/cart/order. See backlog for exact dependencies.
+24h option: internal sandbox vertical slice (catalog, batch drafts, cart, test checkout if proven), no public launch. Option B: owner-approved staging of P1 features (account extras, analytics, XLSX, logo polish), retain task IDs and no security/stock/payment cuts. If core gate fails, replan instead of shipping insecure custom implementation. Full 1.0 after all P0/P1 acceptance.
