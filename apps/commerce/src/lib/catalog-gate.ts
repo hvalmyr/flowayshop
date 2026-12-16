@@ -8,7 +8,7 @@ type Product = { id: string; status: string; metadata: Record<string, unknown> |
 const limit = 10000;
 
 // M1 bounded snapshot; never silently truncate a policy decision. Rework before a larger catalog.
-async function snapshot(req: MedusaRequest, products: boolean) {
+export async function snapshot(req: MedusaRequest, products: boolean) {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
   const c = await query.graph({
     entity: 'product_category',

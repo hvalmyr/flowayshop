@@ -19,7 +19,7 @@ export async function migrateFloway(db: Database) {
     await trx.raw("create schema if not exists floway_core");
     await trx.raw("create table if not exists floway_core.schema_version (version integer primary key)");
     const versions = await rows<{version:number}>(trx,"select version from floway_core.schema_version order by version");
-    if (versions.some((v,i)=>v.version!==i+1||v.version>2)) throw new Error('Unsupported Floway schema version');
+    if (versions.some((v,i)=>v.version!==i+1||v.version>3)) throw new Error('Unsupported Floway schema version');
     if (!versions.length) await trx.raw(`
       create table floway_core.account (
         id uuid primary key, email text not null unique, name text not null, phone text not null,
@@ -63,6 +63,19 @@ export async function migrateFloway(db: Database) {
         active boolean not null default true
       );
       insert into floway_core.schema_version(version) values(2);
+    `);
+    if(versions.length<3)await trx.raw(`
+      create table floway_core.asset (
+        id uuid primary key, owner text not null, digest text not null,
+        state text not null check(state in ('staged','ready','failed')),
+        original_key text not null, derivative_key text not null,
+        created_at timestamptz not null default now(), unique(owner,digest)
+      );
+      create table floway_core.product_asset (
+        product_id text not null, asset_id uuid not null references floway_core.asset(id),
+        rank integer not null check(rank>=0), primary key(product_id,asset_id), unique(product_id,rank)
+      );
+      insert into floway_core.schema_version(version) values(3);
     `);
   });
 }

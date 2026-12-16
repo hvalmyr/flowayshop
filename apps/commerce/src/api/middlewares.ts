@@ -8,6 +8,7 @@ import { staffBoundary, denyRbac } from '../lib/staff-http';
 
 export default defineMiddlewares({
   routes: [
+    { matcher: '/floway/staff/assets', method: ['POST'], bodyParser: {sizeLimit:'28mb'} },
     { matcher: '/admin', middlewares: [authenticate('user',['bearer'],{requireMfa:true}),staffBoundary] },
     { matcher: '/rbac', middlewares: [denyRbac] },
     { matcher: '/floway/staff', middlewares: [authenticate('user',['bearer'],{requireMfa:true}),staffBoundary] },

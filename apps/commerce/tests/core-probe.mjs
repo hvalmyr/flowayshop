@@ -1,7 +1,8 @@
 // Disposable DB only. Exercises real Medusa HTTP APIs on two workers sharing PostgreSQL/Redis.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn,spawnSync } from 'node:child_process';
+import sharp from 'sharp';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { minorToRub, rubToMinor } from '../src/lib/rub.ts';
 assert.equal(process.env.CI, 'true', 'Fixture must run only in disposable CI');
@@ -117,6 +118,31 @@ await request(b,'/store/product-categories/'+child.id+'?fields=id',{key,expected
 await admin('/admin/product-categories/'+root.id,{is_active:true});
 await request(b,'/store/products/'+product.id+'?fields=id',{key});
 console.log('PASS direct visibility, hidden parent, nested-field and unfinished-route denial');
+// Private S3 upload and durable worker recovery: actual child process exits before ack.
+const uploadBytes=await sharp({create:{width:32,height:48,channels:3,background:'#24553a'}}).jpeg().withMetadata().toBuffer();
+const upload=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data;
+assert.equal(upload.state,'staged');
+assert.equal((await request(b,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data.id,upload.id);
+await request(a,'/floway/staff/assets',{method:'POST',token:reader,body:{data:uploadBytes.toString('base64')},expected:[403]});
+await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:Buffer.from('<svg>malicious</svg>').toString('base64')},expected:[400]});
+await request(a,'/floway/images/'+upload.id,{expected:[404]});
+const crashed=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_CI_CRASH_ASSET:'1'},stdio:'inherit',timeout:45000});
+assert.equal(crashed.status,17);
+await sleep(2500);
+const resumed=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});
+assert.equal(resumed.status,0);
+assert.equal((await request(b,'/floway/staff/assets/'+upload.id,{token:staff})).data.state,'ready');
+await request(b,'/floway/images/'+upload.id,{expected:[404]});
+const gallery=(await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:[upload.id]}})).data;
+assert.equal(gallery.primary,upload.id);
+const images=(await request(b,'/floway/images/product/'+product.id)).data;assert.deepEqual(images.ids,[upload.id]);
+const img=await fetch(b+'/floway/images/'+upload.id,{signal:AbortSignal.timeout(15000)});
+assert.equal(img.status,200);assert.equal(img.headers.get('content-type'),'image/webp');
+assert.equal((await sharp(Buffer.from(await img.arrayBuffer())).metadata()).exif,undefined);
+await admin('/admin/product-categories/'+root.id,{is_active:false});
+await request(a,'/floway/images/'+upload.id,{expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:true});
+console.log('PASS private S3 asset quarantine, duplicate upload, real worker crash/restart, gallery and visibility-gated derivative');
 const calculated=visible.variants[0].calculated_price;
 assert.equal(calculated.currency_code,'rub');
 assert.equal(rubToMinor(String(calculated.calculated_amount)),399999);

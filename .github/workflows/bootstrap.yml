@@ -73,6 +73,10 @@ jobs:
       ADMIN_CORS: http://localhost:9000
       AUTH_CORS: http://localhost:5173,http://localhost:9000
       PAYMENT_MODE: disabled
+      FLOWAY_S3_ENDPOINT: http://127.0.0.1:8333
+      FLOWAY_S3_ACCESS_KEY: floway-ci
+      FLOWAY_S3_SECRET_KEY: floway_disposable_fixture_only
+      FLOWAY_S3_BUCKET: floway-m1
       MEDUSA_DISABLE_TELEMETRY: 'true'
       NODE_ENV: development
       CI: 'true'
@@ -85,7 +89,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - run: echo 'e72197f40e5f5ba566d706e484bb268a908dda4f370bebecb5a96e719bea3f9a  package-lock.json' | sha256sum --check
+      - run: echo '77ac17e46c8423b58a3c09432bf49427adfff64b11a87bd1fb9bc086ae344393  package-lock.json' | sha256sum --check
       - name: Ephemeral session secrets
         run: |
           set +x
@@ -96,7 +100,7 @@ jobs:
           done
       - run: npm ci --no-audit --no-fund
       - name: RUB and availability contract tests
-        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs tests/staff-policy.test.mjs tests/tochka-webhook.test.mjs
+        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs tests/staff-policy.test.mjs tests/tochka-webhook.test.mjs tests/image-codec.test.mjs
       - name: Commerce TypeScript check
         run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate
@@ -156,6 +160,15 @@ jobs:
           echo '06b8b899aacca24cdc2fca1398eb4df02a092f94d71dce564ae3b4fc3a85f808  package-lock.json' | sha256sum --check
           npm ci --no-audit --no-fund
           npm run build
+      - name: Start isolated S3-compatible fixture
+        run: |
+          set -euo pipefail
+          docker run --rm -d --name floway-s3 -p 127.0.0.1:8333:8333 -e AWS_ACCESS_KEY_ID="$FLOWAY_S3_ACCESS_KEY" -e AWS_SECRET_ACCESS_KEY="$FLOWAY_S3_SECRET_KEY" -e S3_BUCKET="$FLOWAY_S3_BUCKET" chrislusf/seaweedfs:4.58
+          for i in $(seq 1 60); do
+            if curl -sS --max-time 1 http://127.0.0.1:8333 >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -sS --max-time 5 http://127.0.0.1:8333 >/dev/null
       - name: Core HTTP and manual availability probe
         run: |
           set -euo pipefail
@@ -185,3 +198,7 @@ jobs:
             grep -h 'FLOWAY_MAIL_FIXTURE' /tmp/floway-core-a.log /tmp/floway-core-b.log || true
             exit 1
           fi
+
+      - name: Stop isolated S3 fixture
+        if: always()
+        run: docker rm -f floway-s3 2>/dev/null || true

@@ -8,3 +8,5 @@ See DESIGN_SYSTEM and W-02. No tracking identifier; only tab session state.
 
 ## Revised M1 product boundary
 Retain Medusa + SvelteKit; use supported Medusa product configuration/workflows for untracked inventory and server-side effective visibility. Do not write core tables directly or fabricate stock counts. Prove disabled category/product denial and checkout correctness without reservations, customer passwordless email magic-link feasibility (distinct from staff auth), idempotency and payment adapter support at M1 gate. No fallback to password customer login without owner approval. Favourites are post-1.0.
+
+M1 image candidate uses sharp for bounded decode/re-encode and an explicit AWS SDK S3 adapter restricted to the private loopback test store. The latest SeaweedFS test container replaces withdrawn community MinIO images only in disposable CI. Publication is via app-controlled derivative URLs, no public object-store policy; product visibility is rechecked. This is not a production storage/provider selection. Native gallery projection and production IAM remain open.
