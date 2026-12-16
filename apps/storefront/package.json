@@ -1,0 +1,25 @@
+{
+  "name": "@floway/storefront",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.24.0"
+  },
+  "scripts": {
+    "dev": "vite dev --host 127.0.0.1",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "build": "vite build",
+    "start": "node build"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "6.0.7",
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "5.61.1",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3",
+    "vite": "8.4.4",
+    "@types/node": "24.10.0"
+  }
+}

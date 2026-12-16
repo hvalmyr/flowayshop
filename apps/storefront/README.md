@@ -1,2 +1,2 @@
 # Storefront
-Reserved for SvelteKit SSR/BFF and Swiss UI. No runtime code in this Foundation candidate; bootstrap/pin before declaring M0 complete.
+SvelteKit 3 / adapter-node minimal technical placeholder and /health. M0 only; no business routes. See docs/BOOTSTRAP.md before running.

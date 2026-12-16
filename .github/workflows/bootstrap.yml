@@ -1,0 +1,35 @@
+name: Bootstrap candidate (M0)
+on:
+  push:
+    branches: [foundation/m0]
+permissions:
+  contents: read
+jobs:
+  lockfiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Resolve lockfiles without executing package scripts
+        run: |
+          set -euo pipefail
+          for app in storefront commerce; do
+            (cd "apps/$app" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+          done
+      - name: Export dependency metadata for review
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, pathlib
+          for app in ('storefront', 'commerce'):
+              data = pathlib.Path(f'apps/{app}/package-lock.json').read_bytes()
+              encoded = base64.b64encode(data).decode('ascii')
+              print(f'LOCKMETA:{app}:{len(data)}:{hashlib.sha256(data).hexdigest()}')
+              for i in range(0, len(encoded), 4000):
+                  print(f'LOCKDATA:{app}:{i//4000}:{encoded[i:i+4000]}')
+          PY
