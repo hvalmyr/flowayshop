@@ -6,9 +6,9 @@ Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP
 | F-01 | P0 | M0 | - | Source and preflight | Both sites reviewed, source rules separated, initial files preserved | DONE |
 | F-02 | P0 | M0 | F-01 | Design, product, ADR, model and backlog | Docs cover scope, risks, flows and DAG | DONE |
 | F-03 | P0 | M0 | F-02 | Runnable scaffold and baseline CI | Pinned lockfile, clean install/check/build, exact commit CI green | DONE |
-| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, manual availability enforcement and adapter feasibility proven | PARTIAL |
-| F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, customer magic-link feasibility and replay/expiry protection, staff recovery, rate limits, denied cross-role calls, audited mutations | PARTIAL |
-| F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | PARTIAL |
+| F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, manual availability enforcement and adapter feasibility proven | DONE |
+| F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, customer magic-link feasibility and replay/expiry protection, staff recovery, rate limits, denied cross-role calls, audited mutations | DONE |
+| F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | DONE |
 | D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | OPEN |
 | S-01 | P0 | M2 | D-01,F-06 | Home/catalog/categories/product gallery | Enabled category tree and products, initial New Year only, 2:3 hover/swipe/keyboard gallery, fields per product scope, empty/error states | OPEN |
 | S-04 | P0 | M2 | S-01 | Catalog search (split from S-02) | Accurate effectively visible-only results, persistent query URL, empty/error states | OPEN |
@@ -49,4 +49,4 @@ See PRODUCT_SCOPE_1_0.md. All 32 canonical IDs retained (26 P0 / 5 P1 / 1 P2); P
 F-04/F-05/F-06 DONE on runtime 4835e82083b4e7d7e3f3b17716b775a92bd42af2 with four main CI and actual static sandbox green; exact evidence and independent review checklist in [M1_REVIEW.md](M1_REVIEW.md). DONE here records implemented technical acceptance, not independent project ACCEPT. M2 remains gated pending HIGH-review and explicit owner authorization. No C-03/C-04/U-01 or other later task closed. Closure commit must itself pass exact CI.
 
 ## Independent review remediation
-Review 6379199231 rejected M1. F-04/F-05/F-06 remain PARTIAL until exact candidate CI and repeat review; no M2 authorization.
+Review 6379199231 rejected M1 on 29d18b7. All four findings remediated on runtime 48cb5675e14a79fec3785e8b1a0c7dbb0cf7562b, exact 5/5 CI green; technical DONE, independent repeat HIGH-review pending. Closure commit must itself pass exact CI; no M2 authorization.
