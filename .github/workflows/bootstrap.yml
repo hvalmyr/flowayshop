@@ -1,35 +1,106 @@
-name: Bootstrap candidate (M0)
+name: Locked foundation
 on:
   push:
-    branches: [foundation/m0]
+    branches: [foundation/m0, core/m1]
+  pull_request:
 permissions:
   contents: read
 jobs:
-  lockfiles:
+  storefront:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/storefront
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Resolve lockfiles without executing package scripts
+      - run: echo '06b8b899aacca24cdc2fca1398eb4df02a092f94d71dce564ae3b4fc3a85f808  package-lock.json' | sha256sum --check
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
+      - name: Local HTTP smoke
         run: |
           set -euo pipefail
-          for app in storefront commerce; do
-            (cd "apps/$app" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund)
+          HOST=127.0.0.1 PORT=5173 node build > /tmp/floway-storefront.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5173/health > /tmp/floway-health; then break; fi
+            sleep 1
           done
-      - name: Export dependency metadata for review
+          test "$(cat /tmp/floway-health)" = ok
+          curl -fsS http://127.0.0.1:5173/ | grep -q 'Технический каркас'
+  commerce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: floway
+          POSTGRES_PASSWORD: floway_ci_disposable
+          POSTGRES_DB: floway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U floway -d floway"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: apps/commerce
+    env:
+      DATABASE_URL: postgresql://floway:floway_ci_disposable@127.0.0.1:5432/floway
+      STORE_CORS: http://localhost:5173
+      ADMIN_CORS: http://localhost:9000
+      AUTH_CORS: http://localhost:5173,http://localhost:9000
+      PAYMENT_MODE: disabled
+      MEDUSA_DISABLE_TELEMETRY: 'true'
+      NODE_ENV: development
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: echo 'fca35ea1e4d6ee5d7a5eee654f02eaec02fa40f4ebd0eafd4d982e474e09749c  package-lock.json' | sha256sum --check
+      - name: Ephemeral session secrets
         run: |
-          python3 - <<'PY'
-          import base64, hashlib, pathlib
-          for app in ('storefront', 'commerce'):
-              data = pathlib.Path(f'apps/{app}/package-lock.json').read_bytes()
-              encoded = base64.b64encode(data).decode('ascii')
-              print(f'LOCKMETA:{app}:{len(data)}:{hashlib.sha256(data).hexdigest()}')
-              for i in range(0, len(encoded), 4000):
-                  print(f'LOCKDATA:{app}:{i//4000}:{encoded[i:i+4000]}')
-          PY
+          set +x
+          for key in JWT_SECRET COOKIE_SECRET; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
+          done
+      - run: npm ci --no-audit --no-fund
+      - run: npm run migrate
+      - run: npm run migrate
+      - run: npm run build
+        env:
+          FLOWAY_FOUNDATION_BUILD: '1'
+      - name: Local HTTP smoke
+        run: |
+          set -euo pipefail
+          npm run dev > /tmp/floway-commerce.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:9000/health > /tmp/floway-medusa-health; then break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then exit 1; fi
+            sleep 2
+          done
+          test -s /tmp/floway-medusa-health
+          status="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:9000/admin/products)"
+          test "$status" = 401
