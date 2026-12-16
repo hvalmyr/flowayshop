@@ -1,5 +1,14 @@
 # M1 Core — independent HIGH-review handoff
 
+## Final independent acceptance — controlling record
+
+[HIGH-review 6379803005](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379803005), 2026-12-16: **ACCEPT** F-04/F-05/F-06, exact commit `02b31f20da67033a69bdfbe2473fc9bf3c9abf42`, tree `3aca4796045b43b7f784bcf622abeffcd3144997`. HIGH-01, HIGH-02, MEDIUM-01/02/03 resolved within agreed M1 scope. No new blocking CRITICAL/HIGH/MEDIUM findings in Revision 3 delta. Verified exact CI: [push Foundation](https://github.com/hvalmyr/flowayshop/actions/runs/49896348216), [push Core](https://github.com/hvalmyr/flowayshop/actions/runs/49896348257), [PR Foundation](https://github.com/hvalmyr/flowayshop/actions/runs/49896361414), [PR Core](https://github.com/hvalmyr/flowayshop/actions/runs/49896361377), [static sandbox](https://github.com/hvalmyr/flowayshop/actions/runs/49896348393), completed success on exact SHA. Commerce jobs 153770602319/153770648794: 29/29 and all integration regressions. Independent verdict is recorded as COMMENT (not merge approval).
+
+Review limits retained: local/CI only; no new local execution by reviewer, no exhaustive dependency audit, no production recovery or live settlement acceptance. Recovery requires stopped/isolated workers and independently verified backup/queue/state evidence. Non-blocking strengthening: nonterminal workflow, actual DB drift, wrong operation/version and disconnect tests; concurrent list/category/gallery writes, warm-cache invalidation; positive omitted-inventory update. Track under relevant test work/Q-01/Q-02 without adding backlog IDs or silently activating later milestones. Do not reopen accepted core merely for these recommendations; fix any demonstrated new defect and review affected delta.
+
+This acceptance-record commit adds documents only. Exact new commit CI and tree comparison are separate evidence; PR and development will record final run IDs. No merge or M2 implementation authorization. See [M2_PLAN.md](M2_PLAN.md). All subsequent pending language is historical.
+
+
 ## Revision 3 — exact remediation evidence
 
 Previous [review 6379468207](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379468207) REJECT on 4ee332e: HIGH-01/MEDIUM-01/02 resolved, HIGH-02 and MEDIUM-03 remained. This candidate implements those remaining changes; no independent ACCEPT claimed.

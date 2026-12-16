@@ -1,5 +1,5 @@
 # Backlog
-Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP. DONE means documented evidence only; F-03 accepted on exact runtime candidate; closure commit CI is a separate gate.
+Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP. DONE means documented technical evidence; F-01–F-06 independently accepted within M0/M1 technical scope as recorded below. Other DONE tasks require their own acceptance evidence. Closure-record CI is a separate gate.
 
 | ID | Priority | Milestone | Dependencies | Task | Acceptance | Status |
 |---|---|---|---|---|---|---|
@@ -52,3 +52,6 @@ F-04/F-05/F-06 DONE on runtime 4835e82083b4e7d7e3f3b17716b775a92bd42af2 with fou
 Review 6379199231 rejected M1 on 29d18b7. All four findings remediated on runtime 48cb5675e14a79fec3785e8b1a0c7dbb0cf7562b, exact 5/5 CI green; technical DONE, independent repeat HIGH-review pending. Closure commit must itself pass exact CI; no M2 authorization.
 
 Revision 3: HIGH-02 / MEDIUM-03 from review 6379468207 remediated, exact runtime 1e715fdf478b3b0a664ca373f63128aef08fcb08 verified 5/5 CI; technical DONE, closure CI and independent review still required. No M2.
+
+## Accepted M0/M1 — current disposition (supersedes historical pending records)
+F-01/F-02/F-03 accepted at 04d1088e1859af60d8654ad7f73a3d30db2e43a2. F-04/F-05/F-06 accepted by [HIGH-review 6379803005](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379803005) at 02b31f20da67033a69bdfbe2473fc9bf3c9abf42 (tree 3aca4796045b43b7f784bcf622abeffcd3144997), 5/5 exact CI and 29/29 unit tests. No backlog ID, priority or dependency changed. 6/26 P0 independently accepted (23.1%); 20 P0 remain. D-01/S-01/S-04/S-03 OPEN but execution gated by explicit owner authorization; S-02 P1 deferred. See [M2_PLAN.md](M2_PLAN.md). No M2 task closed or started; no merge.

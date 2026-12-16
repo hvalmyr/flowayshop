@@ -1,8 +1,14 @@
 # Status
-2026-12-16 — Revision 3: HIGH-02 / MEDIUM-03 from review 6379468207 remediated. Exact runtime 1e715fdf478b3b0a664ca373f63128aef08fcb08, 5/5 CI success, 29/29 unit tests and two-worker HTTP pre-entry rejection, unknown-outcome retention and audited offline recovery/restart passed in both commerce jobs. F-04/F-05/F-06 technical DONE; independent HIGH-review PENDING. Closure changes only documentation; exact closure CI required. M2 gated; no merge.
+2026-12-16 — M0 ACCEPT; M1 Core Revision 3 ACCEPT by independent [HIGH-review 6379803005](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379803005) on exact commit 02b31f20da67033a69bdfbe2473fc9bf3c9abf42, tree 3aca4796045b43b7f784bcf622abeffcd3144997. F-01–F-06 DONE and accepted within M0/M1 technical scope. No blocking findings in Revision 3 delta. This acceptance-record/plan-only commit must pass its own exact CI; PR #2 and development will record its SHA and run links. M2 PREPARED / GATED; no implementation, merge or production authorization.
 
 ## Current M1 evidence
-See [M1_REVIEW.md](M1_REVIEW.md) current remediation evidence for precise runtime tree, five runs, jobs, test mapping and scope limits. Technical completion 6/26 P0 (23.1%), accepted M0 3/26 (11.5%); independent Revision 3 review pending.
+See [M1_REVIEW.md](M1_REVIEW.md) current remediation evidence for precise runtime tree, five runs, jobs, test mapping and scope limits. Accepted 6/26 P0 (23.1%); 6/32 all backlog tasks (18.75%); 20 remaining P0. M2 plan: [M2_PLAN.md](M2_PLAN.md). Four M2 P0 remain OPEN, S-02 P1 deferred. All M3–M6 tasks unchanged.
+
+## Formal closure and gate
+- M0 accepted Foundation base 04d1088e1859af60d8654ad7f73a3d30db2e43a2, tree 0511cc813c2b4eed8ca9bd0162b2dd274c3a2949. Exact push 49868513048 / 49868513021, PR 49868525802 / 49868526215 independently rechecked completed success.
+- M1 accepted candidate 02b31f20da67033a69bdfbe2473fc9bf3c9abf42: exact push Foundation 49896348216, push Core 49896348257, PR Foundation 49896361414, PR Core 49896361377, static sandbox 49896348393 all rechecked completed success. Independent review recorded as COMMENT with explicit ACCEPT, not GitHub merge approval. Recovery local/CI only; live payments, real email transport, commercial release and production restore remain later gates.
+- PR #1 (main <- foundation/m0) and PR #2 (foundation/m0 <- core/m1) remain Draft and unmerged. For a later explicitly authorized integration, preserve reviewed ancestry; merge #1 before retargeting/merging #2, validate exact target and diff/CI before each merge; no merge/retarget now. Alternatively a separately authorized stacked M2 branch can start from green closure without merging. Do not start either route without owner approval.
+- Accepted scope remains valid on exact reviewed SHA; document-only recording is not a new independent runtime review. Preserve all runtime blobs; verify this record's exact tree and CI separately. Any runtime change requires review of delta.
 
 ## Historical implementation record (superseded by current status above)
 
