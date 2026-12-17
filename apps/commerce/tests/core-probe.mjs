@@ -343,8 +343,9 @@ try {
   console.log('PASS SvelteKit BFF Store API integration');
   const {checkStorefront}=await import('./m2-http-probe.mjs');
   await checkStorefront({a,b,request,admin,staff,key,region,root,child,other,product,hidden,draft,unavailable,multi,searchTitle,ordered});
-  const browser=spawnSync(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
-  assert.equal(browser.status,0,'M2 actual browser probe');
+  const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
+  const browserStatus=await new Promise((resolve,reject)=>{browser.once('error',reject);browser.once('close',resolve)});
+  assert.equal(browserStatus,0,'M2 actual browser probe');
   console.log('PASS M2 browser responsive, keyboard, gallery and screenshot evidence');
 } finally {storefront.kill();}
 
