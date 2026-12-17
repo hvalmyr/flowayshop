@@ -1,0 +1,17 @@
+<script lang="ts">
+  import type {PageData} from './$types';
+  import CategoryNav from '$lib/CategoryNav.svelte';
+  import ProductCard from '$lib/ProductCard.svelte';
+  let {data}:{data:PageData}=$props();
+  let title=$derived(data.categories.find(c=>c.id===data.selected)?.name??'Каталог');
+  function href(page:number){const p=new URLSearchParams();if(data.selected)p.set('category',data.selected);if(data.q)p.set('q',data.q);if(page>1)p.set('page',String(page));return '/catalog'+(p.size?'?'+p:'')}
+</script>
+<svelte:head><title>{title} — Фловей</title><meta name="description" content="Каталог цветов Фловей."/></svelte:head>
+<div class="stack">
+  <p class="eyebrow">Каталог / Фловей</p><h1>{title}.</h1>
+  <CategoryNav categories={data.categories} selected={data.selected} query={data.q}/>
+  <p class="muted">{data.count} товаров</p>
+  {#if data.products.length}<div class="product-grid">{#each data.products as product (product.id)}<ProductCard {product}/>{/each}</div>{:else}<div class="notice"><h2>Нет товаров.</h2><p>Посмотрите другие категории.</p><a class="action secondary" href="/catalog">Все товары</a></div>{/if}
+  {#if data.count>data.pageSize||data.page>1}<nav class="pages" aria-label="Страницы каталога">{#if data.page>1}<a class="action secondary" href={href(data.page-1)}>← Назад</a>{/if}<span>Страница {data.page}</span>{#if data.page*data.pageSize<data.count}<a class="action secondary" href={href(data.page+1)}>Далее →</a>{/if}</nav>{/if}
+</div>
+<style>.pages{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-block:16px}</style>
