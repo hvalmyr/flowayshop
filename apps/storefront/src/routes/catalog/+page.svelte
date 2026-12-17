@@ -9,7 +9,7 @@
 <svelte:head><title>{title} — Фловей</title><meta name="description" content="Каталог цветов Фловей."/></svelte:head>
 <div class="stack">
   <p class="eyebrow">Каталог / Фловей</p><h1>{title}.</h1>
-  <form id="search" method="GET" action="/catalog" class="search">
+  <form id="search" data-sveltekit-reload method="GET" action="/catalog" class="search">
     <label for="q">Поиск по каталогу</label>
     {#if data.selected}<input type="hidden" name="category" value={data.selected}/>{/if}
     <div><input id="q" name="q" type="search" maxlength="120" value={data.q} placeholder="Название товара"/><button class="action" type="submit">Найти</button></div>

@@ -73,9 +73,13 @@ try{
  await screenshot('product-390');await send('Emulation.setTouchEmulationEnabled',{enabled:false});
  await go('/delivery-payment');assert.equal(await evaluate('window.__flowayXss===undefined'),true);assert.equal(await evaluate('document.querySelector(".copy").textContent.includes("<script>window.__flowayXss=2</script>")'),true);await screenshot('delivery-390');
  await go('/contacts');await screenshot('contacts-390');
- await go('/catalog');await evaluate('document.querySelector("#q").focus()');await send('Input.insertText',{text:query});
- await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
- await waitFor('new URL(location.href).searchParams.get("q")==='+JSON.stringify(query)+' && document.querySelectorAll("article.card").length===2');
+ await go('/catalog');await evaluate('document.querySelector("#q").focus(); document.querySelector("#q").select()');
+ await send('Input.insertText',{text:query});
+ assert.equal(await evaluate('document.querySelector("#q").value'),query,'search field accepts input');
+ const submit=await evaluate('(()=>{const b=document.querySelector("#search button");b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+ await send('Input.dispatchMouseEvent',{type:'mousePressed',x:submit.x,y:submit.y,button:'left',clickCount:1});
+ await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:submit.x,y:submit.y,button:'left',clickCount:1});
+ try{await waitFor('new URL(location.href).searchParams.get("q")==='+JSON.stringify(query)+' && document.querySelectorAll("article.card").length===2')}catch(e){console.error('Search submission diagnostic:',await evaluate('({path:location.pathname,q:new URL(location.href).searchParams.get("q"),value:document.querySelector("#q")?.value,cards:document.querySelectorAll("article.card").length,title:document.title})'));throw e}
  await send('Page.navigateToHistoryEntry',{entryId:(await send('Page.getNavigationHistory')).entries.at(-2).id});
  await waitFor('location.pathname==="/catalog" && !new URL(location.href).searchParams.has("q")');
  assert.deepEqual(errors,[],'No uncaught browser runtime exception');
