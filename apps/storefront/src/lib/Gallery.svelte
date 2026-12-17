@@ -14,7 +14,7 @@
 <div class="gallery">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="frame" onpointermove={hover} onpointerleave={()=>{if(preview)active=0}} ontouchstart={e=>{start=e.touches[0]?.clientX??null}} ontouchend={end} ontouchcancel={()=>{start=null}}>
-    {#if image&&!failed[image]}{#key image}<img data-asset={image} src={'/media/'+image} alt={title} loading={preview?'lazy':'eager'} decoding="async" onerror={e=>markFailed(e.currentTarget.dataset.asset)}/>{/key}{:else}<span class="placeholder" role="status">Фото недоступно</span>{/if}
+    {#if image&&!failed[image]}{#key image}<img data-asset={image} src={'/media/'+image} alt={title} loading={preview?'lazy':'eager'} decoding="async" onerror={e=>markFailed(e.currentTarget.getAttribute('data-asset')??undefined)}/>{/key}{:else}<span class="placeholder" role="status">Фото недоступно</span>{/if}
   </div>
   {#if images.length>1}
     <div class="controls" role="group" aria-label="Фотографии товара"><button type="button" aria-label="Предыдущая фотография" onkeydown={key} onclick={()=>move(-1)}>←</button><span aria-live="polite">{active+1} / {images.length}</span><button type="button" aria-label="Следующая фотография" onkeydown={key} onclick={()=>move(1)}>→</button></div>
@@ -23,7 +23,7 @@
     <button class="action secondary" bind:this={opener} onclick={()=>{opener?.focus();dialog?.showModal()}}>{image&&failed[image]?'Открыть галерею':'Увеличить фото'}</button>
     <dialog bind:this={dialog} onclose={()=>opener?.focus()} aria-label={'Фото: '+title}>
       <div class="controls"><span>{active+1} / {images.length}</span><button aria-label="Закрыть фото" onclick={()=>dialog?.close()}>Закрыть ×</button></div>
-      <div class="modal-frame">{#if image&&!failed[image]}{#key image}<img data-asset={image} src={'/media/'+image} alt={title} onerror={e=>markFailed(e.currentTarget.dataset.asset)}/>{/key}{:else}<div class="placeholder" role="status">Фото недоступно {#if image}<button type="button" class="action secondary" onclick={()=>retry(image)}>Повторить загрузку</button>{/if}</div>{/if}</div>
+      <div class="modal-frame">{#if image&&!failed[image]}{#key image}<img data-asset={image} src={'/media/'+image} alt={title} onerror={e=>markFailed(e.currentTarget.getAttribute('data-asset')??undefined)}/>{/key}{:else}<div class="placeholder" role="status">Фото недоступно {#if image}<button type="button" class="action secondary" onclick={()=>retry(image)}>Повторить загрузку</button>{/if}</div>{/if}</div>
       {#if images.length>1}<div class="controls" role="group" aria-label="Переключение фото"><button aria-label="Предыдущее фото" onkeydown={key} onclick={()=>move(-1)}>←</button><button aria-label="Следующее фото" onkeydown={key} onclick={()=>move(1)}>→</button></div>{/if}
     </dialog>
   {/if}

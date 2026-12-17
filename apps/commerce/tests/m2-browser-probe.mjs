@@ -27,8 +27,8 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();const tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0;
- ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text)});
+ const pending=new Map(),errors=[];let seq=0;let intercept=null;
+ ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);else if(m.method==='Fetch.requestPaused'){const {requestId,request}=m.params;const status=intercept?.(request.url);const action=status?send('Fetch.fulfillRequest',{requestId,responseCode:status,body:''}):send('Fetch.continueRequest',{requestId});action.catch(e=>errors.push(String(e)))}});
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
  async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,JSON.stringify(r.exceptionDetails));return r.result.value}
  async function waitFor(expression){for(let i=0;i<100;i++){try{if(await evaluate(expression))return}catch{}await sleep(100)}throw Error('Browser condition timed out: '+expression)}
@@ -69,7 +69,26 @@ try{
  await waitFor('!document.querySelector("dialog").open && document.activeElement===document.querySelector(".gallery .action")');
  assert.equal(await evaluate('window.__flowayXss===undefined'),true);
  assert.equal(await evaluate('Array.from(document.querySelectorAll(".copy")).some(e=>e.textContent.includes("<script>window.__flowayXss=1</script>"))'),true);
- await screenshot('product-1440');
+ await evaluate('scrollTo(0,0)');await screenshot('product-1440');
+ // The current photograph must not determine dialog lifetime or return focus.
+ await go('/product/'+product);await waitFor('document.querySelector(".frame img")?.naturalWidth>0');
+ const frameHeight=await evaluate('document.querySelector(".frame").getBoundingClientRect().height');
+ await evaluate('document.querySelector(".gallery .action").click()');await waitFor('document.querySelector("dialog").open');await screenshot('product-modal-1440');
+ await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
+ for(const status of [404,503]){
+   intercept=url=>url===origin+'/media/'+images[1]?status:0;
+   await send('Fetch.enable',{patterns:[{urlPattern:origin+'/media/*'}]});
+   await evaluate('document.querySelector("dialog button[aria-label=\'Следующее фото\']").click()');
+   await waitFor('document.querySelector("dialog[open] .modal-frame [role=status]")');
+   assert.equal(await evaluate('document.querySelector(".frame").getBoundingClientRect().height'),frameHeight);
+   await screenshot('product-modal-'+status);
+   await send('Fetch.disable');intercept=null;
+   await evaluate('document.querySelector("dialog .modal-frame button").click()');await waitFor('document.querySelector("dialog img")?.naturalWidth>0');
+   await evaluate('document.querySelector("dialog button[aria-label=\'Предыдущее фото\']").click()');await waitFor('document.querySelector("dialog img")?.naturalWidth>0');
+ }
+ await evaluate('document.querySelector("dialog button[aria-label=\'Закрыть фото\']").click()');await waitFor('!document.querySelector("dialog").open && document.activeElement===document.querySelector(".gallery .action")');
+ const emptyProduct=process.env.FLOWAY_M2_EMPTY_PRODUCT;assert.ok(emptyProduct);
+ await go('/product/'+emptyProduct);assert.equal(await evaluate('!document.querySelector(".gallery dialog")&&!document.querySelector(".gallery button")&&!!document.querySelector(".frame [role=status]")'),true);await screenshot('product-no-image-1440');
  await viewport(390);await go('/product/'+product);
  await evaluate('document.querySelector(".frame").scrollIntoView({block:"center"})');
  const point=await evaluate('(()=>{const r=document.querySelector(".frame").getBoundingClientRect();return {x:r.left+r.width*.8,y:r.top+r.height*.5}})()');
@@ -78,7 +97,7 @@ try{
  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x-100,y:point.y}]});
  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await waitFor('document.querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
- await screenshot('product-390');await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+ await evaluate('scrollTo(0,0)');await screenshot('product-390');await send('Emulation.setTouchEmulationEnabled',{enabled:false});
  await go('/delivery-payment');assert.equal(await evaluate('window.__flowayXss===undefined'),true);assert.equal(await evaluate('document.querySelector(".copy").textContent.includes("<script>window.__flowayXss=2</script>")'),true);await screenshot('delivery-390');
  await go('/contacts');await screenshot('contacts-390');
  await go('/catalog');await evaluate('document.querySelector("#q").focus(); document.querySelector("#q").select()');
@@ -90,6 +109,28 @@ try{
  try{await waitFor('new URL(location.href).searchParams.get("q")==='+JSON.stringify(query)+' && document.querySelectorAll("article.card").length===2')}catch(e){console.error('Search submission diagnostic:',await evaluate('({path:location.pathname,q:new URL(location.href).searchParams.get("q"),value:document.querySelector("#q")?.value,cards:document.querySelectorAll("article.card").length,title:document.title})'));throw e}
  await send('Page.navigateToHistoryEntry',{entryId:(await send('Page.getNavigationHistory')).entries.at(-2).id});
  await waitFor('location.pathname==="/catalog" && !new URL(location.href).searchParams.has("q")');
+ // Exercise the real GET form with keyboard, category state, back/forward and reload.
+ const category=process.env.FLOWAY_M2_CATEGORY;assert.ok(category);
+ await go('/catalog?category='+category);
+ await evaluate('document.querySelector("#q").focus()');
+ await send('Input.insertText',{text:query});
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ const state='new URL(location.href).searchParams.get("q")==='+JSON.stringify(query)+' && new URL(location.href).searchParams.get("category")==='+JSON.stringify(category)+' && document.querySelectorAll("article.card").length===2';
+ await waitFor(state);
+ let history=await send('Page.getNavigationHistory');
+ await send('Page.navigateToHistoryEntry',{entryId:history.entries[history.currentIndex-1].id});
+ await waitFor('new URL(location.href).searchParams.get("category")==='+JSON.stringify(category)+' && !new URL(location.href).searchParams.has("q")');
+ history=await send('Page.getNavigationHistory');await send('Page.navigateToHistoryEntry',{entryId:history.entries[history.currentIndex+1].id});await waitFor(state);
+ await send('Page.reload',{ignoreCache:true});await waitFor(state);
+ // 320 CSS px is also the reflow viewport at 400% on a 1280px display.
+ await viewport(320);
+ for(const [path,name] of [['/','home'],['/product/'+product,'product'],['/contacts','contacts'],['/delivery-payment','delivery'],['/product/prod_MISSING','404'],['/catalog?q='+encodeURIComponent(query),'search']]){
+   await go(path);
+   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth+1'),true,path+' reflow');
+   assert.equal(await evaluate('Array.from(document.querySelectorAll("button,input:not([type=hidden]),a.action,nav a")).every(e=>e.getBoundingClientRect().height>=44)'),true,path+' target height');
+   await screenshot('reflow-'+name+'-320');
+ }
  assert.deepEqual(errors,[],'No uncaught browser runtime exception');
  console.log('PASS Chromium 320/390/768/1440, pointer reset, keyboard, dialog Escape/focus, touch swipe, search history and XSS');
 }finally{ws?.close();browser.kill();await sleep(250);await rm(dir,{recursive:true,force:true}).catch(()=>{})}

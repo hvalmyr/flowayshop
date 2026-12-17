@@ -344,10 +344,12 @@ try {
   console.log('PASS SvelteKit BFF Store API integration');
   const {checkStorefront}=await import('./m2-http-probe.mjs');
   await checkStorefront({a,b,request,admin,staff,key,region,root,child,other,product,hidden,draft,unavailable,multi,searchTitle,ordered});
-  const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
+  const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_CATEGORY:child.id,FLOWAY_M2_EMPTY_PRODUCT:multi.id,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
   const browserStatus=await new Promise((resolve,reject)=>{browser.once('error',reject);browser.once('close',resolve)});
   assert.equal(browserStatus,0,'M2 actual browser probe');
   console.log('PASS M2 browser responsive, keyboard, gallery and screenshot evidence');
+  const {checkM2Boundaries}=await import('./m2-boundary-probe.mjs');
+  await checkM2Boundaries({a,key,region,product,hidden,child,searchTitle});
 } finally {storefront.kill();}
 
 // Trigger a real native workflow rejection (duplicate handle) after the
