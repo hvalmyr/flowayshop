@@ -70,14 +70,16 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
  // Deterministic upstream fixture: synthetic responses only, no production hooks.
  // Establish composed reads, pagination and index policy over real HTTP and actual built BFF.
  const cat='pcat_FIXTURE',cats=[{id:cat,name:'Синтетическая категория',handle:'fixture',parent_category_id:null,rank:0}];
+ cats.push({id:'pcat_PARENT1',name:'Родитель А',handle:'parent-a',parent_category_id:null,rank:1},{id:'pcat_PARENT2',name:'Родитель Б',handle:'parent-b',parent_category_id:null,rank:2},{id:'pcat_CHILD1',name:'Одноимённая',handle:'child-a',parent_category_id:'pcat_PARENT1',rank:0},{id:'pcat_CHILD2',name:'Одноимённая',handle:'child-b',parent_category_id:'pcat_PARENT2',rank:0});
  const rows=Array.from({length:105},(_,i)=>({id:'prod_FIX'+String(i).padStart(3,'0'),title:'Синтетический товар '+i,description:'Описание',origin_country:null,details:{composition:'Ель',unit:'шт.'},images:[]}));
- let mode='stable',calls=[],fixtureError;
+ rows[2].description='Общий префикс '.repeat(30)+' А';rows[3].description='Общий префикс '.repeat(30)+' Б';rows[4].description='';rows[5].title='Длинное название '.repeat(20)+' А';rows[6].title='Длинное название '.repeat(20)+' Б';rows[7].title='Товар <script>" & тест';
+ let mode='stable',calls=[],fixtureError,visibleCount=rows.length;
  const fake=createServer((req,res)=>{
   try{
    assert.equal(req.headers['x-publishable-api-key'],key);
    const u=new URL(req.url,'http://127.0.0.1');calls.push(u);
    let version='41',payload;
-   if(u.pathname==='/store/product-categories')payload={product_categories:cats,count:1,offset:0,limit:100};
+   if(u.pathname==='/store/product-categories')payload={product_categories:cats,count:cats.length,offset:0,limit:100};
    else if(u.pathname==='/store/products'||u.pathname.startsWith('/store/products/')){
     const offset=Number(u.searchParams.get('offset')??0),limit=Number(u.searchParams.get('limit')??24);
     if(mode==='mixed'||mode==='late'&&offset>0)version='42';
@@ -85,8 +87,16 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
     const regionId=u.searchParams.get('region_id'),priced=u.searchParams.get('fields')?.includes('calculated_price');
     if(regionId==='reg_UNKNOWN'){res.writeHead(400,{'content-type':'application/json'});res.end(JSON.stringify({type:'invalid_data',message:'Region with id reg_UNKNOWN not found when populating the pricing context'}));return}
     const project=row=>({...row,variants:priced?[{calculated_price:{currency_code:regionId==='reg_USD'?'usd':'rub',calculated_amount:regionId==='reg_SECOND'?'2222.22':regionId==='reg_EMPTY'?null:'1111.11'}}]:[]});
-    if(u.pathname==='/store/products')payload={products:rows.slice(offset,offset+limit).map(project),count:rows.length,offset,limit};
-    else payload={product:project(rows[0])};
+    if(mode==='outage'){res.writeHead(503,{'content-type':'application/json'});res.end('{}');return}
+    if(u.pathname==='/store/products'){
+     const selected=rows.slice(0,visibleCount);
+     const filtered=u.searchParams.get('q')==='missing'?[]:selected;
+     payload={products:filtered.slice(offset,offset+limit).map(project),count:filtered.length,offset,limit};
+    }else{
+     const row=rows.find(row=>u.pathname==='/store/products/'+row.id);
+     if(!row){res.writeHead(404);res.end();return}
+     payload={product:project(row)};
+    }
    }else{res.writeHead(404);res.end();return}
    res.setHeader('content-type','application/json');if(version)res.setHeader('x-floway-catalog-version',version);res.end(JSON.stringify(payload));
   }catch(e){fixtureError=e;res.writeHead(500);res.end()}
@@ -116,10 +126,45 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
    assert.ok(list.html.includes('Синтетическая категория — цветы и композиции'));
    assert.ok(list.html.includes(site+'/catalog?category='+cat));
    const search=await page('/catalog?q=synthetic');assert.equal(search.r.headers.get('x-robots-tag'),'noindex, nofollow');assert.ok(search.html.includes('noindex,nofollow'));
+   const metadata=html=>{
+    const head=html.split('</head>')[0];
+    const title=head.match(/<title>([^<]*)<\/title>/u)?.[1];
+    const description=head.match(/<meta name="description" content="([^"]*)"\s*\/?\s*>/u)?.[1];
+    assert.ok(title&&description,'actual SSR title and description');return {title,description};
+   };
+   const metas=[];
+   for(const row of rows.slice(0,8)){const p=await page('/product/'+row.id);const m=metadata(p.html);metas.push(m);assert.ok(!m.description.includes(row.id));assert.ok(p.html.includes(site+'/product/'+row.id));}
+   assert.equal(new Set(metas.map(m=>m.title)).size,8);assert.equal(new Set(metas.map(m=>m.description)).size,8);
+   assert.ok(metas[4].description.includes('Состав: Ель'));assert.ok(metas[5].description.includes(' А'));assert.ok(metas[6].description.includes(' Б'));
+   assert.ok(metas[7].description.includes('&lt;script')&&!metas[7].description.includes('<script'));
+   const children=await Promise.all(['pcat_CHILD1','pcat_CHILD2'].map(async id=>metadata((await page('/catalog?category='+id)).html)));
+   assert.notEqual(children[0].title,children[1].title);assert.notEqual(children[0].description,children[1].description);
+   assert.ok(children[0].title.includes('Родитель А'));assert.ok(children[1].description.includes('Родитель Б'));
+   assert.notEqual(metadata(list.html).title,metadata(next.html).title);assert.notEqual(metadata(list.html).description,metadata(next.html).description);
+   assert.ok(next.html.includes(site+'/catalog?category='+cat+'&amp;page=2'));assert.ok(!map.html.includes('page='));
+   const errorPolicy=async path=>{const bad=await page(path,404);assert.equal(bad.r.headers.get('x-robots-tag'),'noindex, nofollow');assert.ok(bad.html.includes('noindex,nofollow'));assert.ok(!bad.html.includes('rel="canonical"'));assert.ok(!bad.html.includes('Нет товаров.'));};
+   for(const total of [0,1,23,24,25,48,49]){
+    visibleCount=total;
+    for(const prefix of ['/catalog','/catalog?category='+cat,'/catalog?category='+cat+'&q=synthetic']){
+     const sep=prefix.includes('?')?'&':'?',last=Math.max(1,Math.ceil(total/24));
+     for(const n of new Set([1,last])){
+      const ok=await page(prefix+sep+'page='+n);assert.ok(ok.html.includes(total+' товаров'));
+      for(const [i,row] of rows.entries())assert.equal(ok.html.includes('/product/'+row.id),i<total&&i>=(n-1)*24&&i<n*24);
+      if(n===last)assert.ok(!ok.html.includes('Далее →'));
+      if(n>1)assert.ok(ok.html.includes('Назад'));
+     }
+     await errorPolicy(prefix+sep+'page='+(last+1));
+    }
+   }
+   for(const bad of ['0','-1','1.5','0001','418','999999999','abc'])await errorPolicy('/catalog?page='+bad);
+   const zero=await page('/catalog?q=missing');assert.ok(zero.html.includes('Ничего не найдено'));await errorPolicy('/catalog?q=missing&page=2');
+   visibleCount=25;await page('/catalog?page=2');visibleCount=24;await errorPolicy('/catalog?page=2');visibleCount=105;
+   console.log('PASS MEDIUM-04 built SSR metadata uniqueness, named hierarchy, canonical pagination, 0/1/23/24/25/48/49 and shrinking catalog');
    for(const kind of ['mixed','invalid','missing']){
     mode=kind;for(const path of ['/catalog','/','/sitemap.xml']){const bad=await page(path,503);assert.ok(!bad.html.includes(rows[0].id));assert.equal(bad.r.headers.get('x-robots-tag'),'noindex, nofollow')}
     mode='stable';assert.ok((await page('/catalog')).html.includes(rows[0].id));
    }
+   const {checkFinalBrowser}=await import('./m2-final-browser-probe.mjs');await checkFinalBrowser({origin,cat,setOutage:active=>{mode=active?'outage':'stable'}});
    mode='late';const failed=await page('/sitemap.xml',503);assert.ok(!failed.html.includes(rows[0].id));mode='stable';assert.ok((await page('/sitemap.xml')).html.includes(rows.at(-1).id));
   });
   assert.ifError(fixtureError);

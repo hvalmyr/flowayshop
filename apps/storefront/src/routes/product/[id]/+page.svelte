@@ -2,10 +2,12 @@
   import type {PageData} from './$types';
   import Gallery from '../../../lib/Gallery.svelte';
   import {priceLabel,formatRub} from '../../../lib/catalog';
+  import {productSeo} from '../../../lib/seo';
   let {data}:{data:PageData}=$props();
   let p=$derived(data.product);
+  let seo=$derived(productSeo(p));
 </script>
-<svelte:head><title>{p.title} — Фловей</title><meta name="description" content={p.description.slice(0,160)||p.title}/></svelte:head>
+<svelte:head><title>{seo.title}</title><meta name="description" content={seo.description}/></svelte:head>
 <div class="stack"><div><a href="/catalog" class="action secondary">← Каталог</a></div><div class="split section">
   {#key p.id}<Gallery images={p.images} title={p.title}/>{/key}
   <article class="stack"><p class="eyebrow">Фловей / Товар</p><h1>{p.title}</h1><p class="price">{priceLabel(p)} <span class="muted">/ {p.unit}</span></p>

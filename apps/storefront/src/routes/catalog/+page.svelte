@@ -2,11 +2,13 @@
   import type {PageData} from './$types';
   import CategoryNav from '../../lib/CategoryNav.svelte';
   import ProductCard from '../../lib/ProductCard.svelte';
+  import {catalogSeo} from '../../lib/seo';
   let {data}:{data:PageData}=$props();
   let title=$derived(data.categories.find(c=>c.id===data.selected)?.name??'Каталог');
+  let seo=$derived(catalogSeo(data.categories,data.selected,data.page));
   function href(page:number){const p=new URLSearchParams();if(data.selected)p.set('category',data.selected);if(data.q)p.set('q',data.q);if(page>1)p.set('page',String(page));return '/catalog'+(p.size?'?'+p:'')}
 </script>
-<svelte:head><title>{title} — Фловей</title><meta name="description" content={data.selected?`${title} — цветы и композиции в каталоге Фловей.`:"Каталог цветов Фловей."}/></svelte:head>
+<svelte:head><title>{seo.title}</title><meta name="description" content={seo.description}/></svelte:head>
 <div class="stack">
   <p class="eyebrow">Каталог / Фловей</p><h1>{title}.</h1>
   <form id="search" data-sveltekit-reload method="GET" action="/catalog" class="search">

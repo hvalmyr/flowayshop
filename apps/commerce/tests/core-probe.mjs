@@ -368,6 +368,8 @@ try {
     assert.equal(r.status,200);const html=await r.text();assert.ok(html.includes('25 товаров'));
     for(const [i,id] of pagingIds.entries())assert.equal(html.includes(id),page===1?i<24:i===24);
   }
+  const past=await fetch('http://127.0.0.1:5173/catalog?category='+child.id+'&q='+encodeURIComponent(pagingTitle)+'&page=3',{signal:AbortSignal.timeout(30000)});
+  assert.equal(past.status,404);assert.equal(past.headers.get('x-robots-tag'),'noindex, nofollow');assert.ok(!(await past.text()).includes('rel="canonical"'));
   console.log('PASS M2 real native category/search pagination 25 results and BFF 24/1 boundary');
   // Real independent RUB contexts with a distinct default on disposable CI DB.
   const secondRegion=(await admin('/admin/regions',{name:'RUB alternate '+suffix,currency_code:'rub',countries:[],automatic_taxes:false,payment_providers:['pp_floway-disabled_disabled']})).region;
