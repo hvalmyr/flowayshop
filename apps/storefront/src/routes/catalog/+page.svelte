@@ -1,7 +1,7 @@
 <script lang="ts">
   import type {PageData} from './$types';
-  import CategoryNav from '$lib/CategoryNav.svelte';
-  import ProductCard from '$lib/ProductCard.svelte';
+  import CategoryNav from '../../lib/CategoryNav.svelte';
+  import ProductCard from '../../lib/ProductCard.svelte';
   let {data}:{data:PageData}=$props();
   let title=$derived(data.categories.find(c=>c.id===data.selected)?.name??'Каталог');
   function href(page:number){const p=new URLSearchParams();if(data.selected)p.set('category',data.selected);if(data.q)p.set('q',data.q);if(page>1)p.set('page',String(page));return '/catalog'+(p.size?'?'+p:'')}

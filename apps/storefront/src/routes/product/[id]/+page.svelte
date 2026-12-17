@@ -1,7 +1,7 @@
 <script lang="ts">
   import type {PageData} from './$types';
-  import Gallery from '$lib/Gallery.svelte';
-  import {priceLabel,formatRub} from '$lib/catalog';
+  import Gallery from '../../../lib/Gallery.svelte';
+  import {priceLabel,formatRub} from '../../../lib/catalog';
   let {data}:{data:PageData}=$props();
   let p=$derived(data.product);
 </script>

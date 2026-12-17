@@ -4,7 +4,7 @@
   onMount(()=>{const refresh=(event:PageTransitionEvent)=>{if(event.persisted)location.reload()};window.addEventListener('pageshow',refresh);return()=>window.removeEventListener('pageshow',refresh)});
   import { page } from '$app/state';
   import type { LayoutData } from './$types';
-  import { canonicalPath } from '$lib/seo';
+  import { canonicalPath } from '../lib/seo';
   let { children, data }: {children:import('svelte').Snippet;data:LayoutData} = $props();
   let canonical=$derived(data.siteOrigin&&page.status===200?new URL(canonicalPath(page.url),data.siteOrigin).href:null);
   let indexable=$derived(data.indexable&&page.status===200&&!page.url.searchParams.has('q'));

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type {PageData} from './$types';
-  import ProductCard from '$lib/ProductCard.svelte';
-  import CategoryNav from '$lib/CategoryNav.svelte';
+  import ProductCard from '../lib/ProductCard.svelte';
+  import CategoryNav from '../lib/CategoryNav.svelte';
   let {data}:{data:PageData}=$props();
 </script>
 <svelte:head><title>Фловей — цветы и флористика</title><meta name="description" content="Каталог цветов и композиций Фловей."/></svelte:head>

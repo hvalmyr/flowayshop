@@ -1,8 +1,8 @@
 <script lang="ts">
   let { images, title, preview = false }: {images:string[];title:string;preview?:boolean} = $props();
   let active=$state(0),start=$state<number|null>(null),failed=$state<Record<string,boolean>>({});
-  let dialog:HTMLDialogElement;
-  let opener:HTMLButtonElement;
+  let dialog=$state<HTMLDialogElement>();
+  let opener=$state<HTMLButtonElement>();
   let image=$derived(images[active]??images[0]);
   function move(delta:number){if(images.length>1)active=(active+delta+images.length)%images.length}
   function hover(e:PointerEvent){if(preview&&e.pointerType==='mouse'&&images.length>1){const rect=e.currentTarget as HTMLElement;const bounds=rect.getBoundingClientRect();active=Math.max(0,Math.min(images.length-1,Math.floor((e.clientX-bounds.left)/bounds.width*images.length)))}}
@@ -15,14 +15,14 @@
     {#if image&&!failed[image]}<img src={'/media/'+image} alt={title} loading={preview?'lazy':'eager'} decoding="async" onerror={()=>{failed={...failed,[image]:true}}}/>{:else}<span class="placeholder">Фото недоступно</span>{/if}
   </div>
   {#if images.length>1}
-    <div class="controls" role="group" aria-label="Фотографии товара" onkeydown={key}><button type="button" aria-label="Предыдущая фотография" onclick={()=>move(-1)}>←</button><span aria-live="polite">{active+1} / {images.length}</span><button type="button" aria-label="Следующая фотография" onclick={()=>move(1)}>→</button></div>
+    <div class="controls" role="group" aria-label="Фотографии товара"><button type="button" aria-label="Предыдущая фотография" onkeydown={key} onclick={()=>move(-1)}>←</button><span aria-live="polite">{active+1} / {images.length}</span><button type="button" aria-label="Следующая фотография" onkeydown={key} onclick={()=>move(1)}>→</button></div>
   {/if}
   {#if !preview&&image&&!failed[image]}
-    <button class="action secondary" bind:this={opener} onclick={()=>dialog.showModal()}>Увеличить фото</button>
+    <button class="action secondary" bind:this={opener} onclick={()=>dialog?.showModal()}>Увеличить фото</button>
     <dialog bind:this={dialog} onclose={()=>opener?.focus()} aria-label={'Фото: '+title}>
-      <div class="controls"><span>{active+1} / {images.length}</span><button aria-label="Закрыть фото" onclick={()=>dialog.close()}>Закрыть ×</button></div>
+      <div class="controls"><span>{active+1} / {images.length}</span><button aria-label="Закрыть фото" onclick={()=>dialog?.close()}>Закрыть ×</button></div>
       {#if image&&!failed[image]}<img src={'/media/'+image} alt={title}/>{/if}
-      {#if images.length>1}<div class="controls" role="group" aria-label="Переключение фото" onkeydown={key}><button aria-label="Предыдущее фото" onclick={()=>move(-1)}>←</button><button aria-label="Следующее фото" onclick={()=>move(1)}>→</button></div>{/if}
+      {#if images.length>1}<div class="controls" role="group" aria-label="Переключение фото"><button aria-label="Предыдущее фото" onkeydown={key} onclick={()=>move(-1)}>←</button><button aria-label="Следующее фото" onkeydown={key} onclick={()=>move(1)}>→</button></div>{/if}
     </dialog>
   {/if}
 </div>

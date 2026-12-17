@@ -1,6 +1,6 @@
-import {siteConfig} from '$lib/server/seo';
-import {categories,publicIds,type ReadFence} from '$lib/server/store';
-import {xmlEscape} from '$lib/seo';
+import {siteConfig} from '../../lib/server/seo';
+import {categories,publicIds,type ReadFence} from '../../lib/server/store';
+import {xmlEscape} from '../../lib/seo';
 export const GET=async()=>{
   const {siteOrigin}=siteConfig();const headers={'cache-control':'no-store','content-type':'application/xml; charset=utf-8'};
   if(!siteOrigin)return new Response('Site origin unavailable',{status:503,headers:{'cache-control':'no-store'}});

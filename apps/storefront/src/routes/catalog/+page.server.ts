@@ -1,6 +1,6 @@
 import {error} from '@sveltejs/kit';
-import {categories,products,noStore,unavailable,pageSize} from '$lib/server/store';
-import {categoryId} from '$lib/catalog';
+import {categories,products,noStore,unavailable,pageSize} from '../../lib/server/store';
+import {categoryId} from '../../lib/catalog';
 import type {PageServerLoad} from './$types';
 export const load:PageServerLoad=async({url,setHeaders})=>{
   noStore(setHeaders);

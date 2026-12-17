@@ -1,6 +1,6 @@
 <script lang="ts">
   import type {PageData} from './$types';
-  import {safeEmail,safePhone} from '$lib/seo';
+  import {safeEmail,safePhone} from '../../lib/seo';
   let {data}:{data:PageData}=$props();
   let email=$derived(safeEmail(data.content?.email??'')),phone=$derived(safePhone(data.content?.phone??''));
 </script>

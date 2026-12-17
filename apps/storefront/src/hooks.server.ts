@@ -1,5 +1,5 @@
-import type {Handle} from '@sveltejs/kit';
-import {siteConfig} from '$lib/server/seo';
+import type {Handle} from '@sveltejs/kit/hooks';
+import {siteConfig} from './lib/server/seo';
 export const handle:Handle=async({event,resolve})=>{
   const result=await resolve(event);
   const headers=new Headers(result.headers);
