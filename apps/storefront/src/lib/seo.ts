@@ -12,12 +12,24 @@ export function safePhone(value:string):string|null{const n=value.replace(/[ ()-
 // Use approved public text only. Keep the entire bounded name even if longer
 // than a typical snippet: truncating the name could erase its distinguishing suffix.
 const clean=(text:string)=>text.replace(/\s+/gu,' ').trim();
+// Give each public field its own budget. A shared long prefix must not consume
+// the whole excerpt: retain both ends, including the distinguishing suffix.
+// Bounded excerpts cannot guarantee uniqueness when only omitted middle text
+// differs; editorial differentiation is required in that case.
+const productText=(text:string)=>clean(text.normalize('NFC'));
 function excerpt(text:string,max:number):string{
-  const chars=Array.from(clean(text));return chars.length<=max?chars.join(''):chars.slice(0,max-1).join('')+'…';
+  const chars=Array.from(productText(text));
+  if(chars.length<=max)return chars.join('');
+  const head=Math.ceil((max-1)/2),tail=max-1-head;
+  return chars.slice(0,head).join('').trimEnd()+'…'+chars.slice(-tail).join('').trimStart();
 }
 export function productSeo(p:{title:string;description:string;composition:string}){
-  const name=clean(p.title),detail=clean(p.description)||'Состав: '+clean(p.composition);
-  return {title:name+' — Фловей',description:name+' — '+excerpt(detail,Math.max(40,160-Array.from(name).length-3))};
+  const name=productText(p.title),description=excerpt(p.description,180),composition=excerpt(p.composition,180);
+  const parts=[name];
+  if(description)parts.push('Описание: '+description);
+  if(composition)parts.push('Состав: '+composition);
+  const copy=parts.join(' — ');
+  return {title:copy+' — Фловей',description:copy};
 }
 export function catalogSeo(categories:readonly {id:string;name:string;parentId:string|null}[],selected:string,page:number){
   const byId=new Map(categories.map(c=>[c.id,c])),seen=new Set<string>(),names:string[]=[];

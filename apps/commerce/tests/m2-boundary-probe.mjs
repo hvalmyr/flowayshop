@@ -73,6 +73,26 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
  cats.push({id:'pcat_PARENT1',name:'Родитель А',handle:'parent-a',parent_category_id:null,rank:1},{id:'pcat_PARENT2',name:'Родитель Б',handle:'parent-b',parent_category_id:null,rank:2},{id:'pcat_CHILD1',name:'Одноимённая',handle:'child-a',parent_category_id:'pcat_PARENT1',rank:0},{id:'pcat_CHILD2',name:'Одноимённая',handle:'child-b',parent_category_id:'pcat_PARENT2',rank:0});
  const rows=Array.from({length:105},(_,i)=>({id:'prod_FIX'+String(i).padStart(3,'0'),title:'Синтетический товар '+i,description:'Описание',origin_country:null,details:{composition:'Ель',unit:'шт.'},images:[]}));
  rows[2].description='Общий префикс '.repeat(30)+' А';rows[3].description='Общий префикс '.repeat(30)+' Б';rows[4].description='';rows[5].title='Длинное название '.repeat(20)+' А';rows[6].title='Длинное название '.repeat(20)+' Б';rows[7].title='Товар <script>" & тест';
+
+ // Detail-only fixtures keep all existing catalog rows and visual scenarios unchanged.
+ const seoBase={title:'Зимняя композиция',description:'Праздничная композиция',composition:'Пихта и хлопок'};
+ const longPrefix='Общий префикс 🌲 '.repeat(24);
+ const seoFixtures=[];
+ const addSeo=(overrides={},privateFields={})=>{
+  const {title,description,composition}={...seoBase,...overrides};
+  const row={...privateFields,id:'prod_SEO'+String(seoFixtures.length).padStart(3,'0'),title,description,origin_country:null,details:{composition,unit:'шт.'},images:[]};
+  seoFixtures.push(row);return row;
+ };
+ const seoPairs=[
+  ['SEO-01',addSeo(),addSeo({title:'Зимний букет'}),'Зимняя композиция','Зимний букет'],
+  ['SEO-02',addSeo(),addSeo({description:'Настольная композиция'}),'Праздничная композиция','Настольная композиция'],
+  ['SEO-03',addSeo(),addSeo({composition:'Пихта и шишки'}),'Состав: Пихта и хлопок','Состав: Пихта и шишки'],
+  ['SEO-04',addSeo({description:''}),addSeo({description:'',composition:'Пихта и шишки'}),'Состав: Пихта и хлопок','Состав: Пихта и шишки'],
+  ...['title','description','composition'].map((field,i)=>['SEO-0'+(i+5),addSeo({[field]:longPrefix+'Хлопок'}),addSeo({[field]:longPrefix+'Шишки'}),'Хлопок','Шишки'])
+ ];
+ const samePublic=[addSeo(),addSeo()];
+ const privatePublic=[addSeo({}, {handle:'private-handle-a',metadata:{secret:'private-secret-a'},sku:'private-sku-a'}),addSeo({}, {handle:'private-handle-b',metadata:{secret:'private-secret-b'},sku:'private-sku-b'})];
+ const special=addSeo({title:'Товар <script> " & тест',description:'Cafe\u0301\t 🌲 &lt; " &',composition:"Ель <ветка> & 'хлопок'"});
  let mode='stable',calls=[],fixtureError,visibleCount=rows.length;
  const fake=createServer((req,res)=>{
   try{
@@ -93,7 +113,7 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
      const filtered=u.searchParams.get('q')==='missing'?[]:selected;
      payload={products:filtered.slice(offset,offset+limit).map(project),count:filtered.length,offset,limit};
     }else{
-     const row=rows.find(row=>u.pathname==='/store/products/'+row.id);
+     const row=[...rows,...seoFixtures].find(row=>u.pathname==='/store/products/'+row.id);
      if(!row){res.writeHead(404);res.end();return}
      payload={product:project(row)};
     }
@@ -137,6 +157,48 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
    assert.equal(new Set(metas.map(m=>m.title)).size,8);assert.equal(new Set(metas.map(m=>m.description)).size,8);
    assert.ok(metas[4].description.includes('Состав: Ель'));assert.ok(metas[5].description.includes(' А'));assert.ok(metas[6].description.includes(' Б'));
    assert.ok(metas[7].description.includes('&lt;script')&&!metas[7].description.includes('<script'));
+
+   // Inspect the actual built SSR head. Decode once, never recursively.
+   const decode=value=>value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/giu,(_,entity)=>{
+    if(entity[0]==='#')return String.fromCodePoint(entity[1].toLowerCase()==='x'?parseInt(entity.slice(2),16):Number(entity.slice(1)));
+    return {amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"}[entity.toLowerCase()];
+   });
+   const actualMeta=async row=>{
+    const p=await page('/product/'+row.id),head=p.html.split('</head>')[0],raw=metadata(p.html);
+    assert.equal([...head.matchAll(/<title(?:\s[^>]*)?>/giu)].length,1,'one title');
+    assert.equal([...head.matchAll(/<meta\b[^>]*\bname=["']description["'][^>]*>/giu)].length,1,'one description');
+    assert.ok(p.html.includes(site+'/product/'+row.id),'canonical preserved');
+    const decoded={title:decode(raw.title),description:decode(raw.description)};
+    for(const field of ['title','description']){
+     assert.ok(!decoded[field].includes(row.id),'no product ID in '+field);
+     assert.ok(!/private-(?:handle|secret|sku)-[ab]/u.test(decoded[field]),'no private fields in '+field);
+    }
+    return {raw,decoded,head};
+   };
+   for(const [id,a,b,partA,partB] of seoPairs){
+    const x=(await actualMeta(a)).decoded,y=(await actualMeta(b)).decoded;
+    for(const field of ['title','description']){
+     assert.notEqual(x[field],y[field],id+' '+field);
+     assert.ok(x[field].includes(partA)&&y[field].includes(partB),id+' real public distinction '+field);
+     assert.ok(x[field].includes('Состав:')&&y[field].includes('Состав:'),id+' composition retained '+field);
+    }
+    console.log('PASS '+id+' built SSR meaningful public distinction');
+   }
+   const sameA=(await actualMeta(samePublic[0])).decoded,sameB=(await actualMeta(samePublic[1])).decoded;
+   assert.deepEqual(sameA,sameB);console.log('PASS SEO-08 built SSR honest identical public copy');
+   const escaped=await actualMeta(special);
+   for(const field of ['title','description']){
+    assert.ok(escaped.decoded[field].includes('Товар <script> " & тест'));
+    assert.ok(escaped.decoded[field].includes('Café 🌲 &lt; " &'));
+    assert.ok(escaped.decoded[field].includes("Ель <ветка> & 'хлопок'"));
+    assert.ok(!escaped.raw[field].includes('<script>')&&!escaped.raw[field].includes('<ветка>'));
+    assert.ok(escaped.raw[field].includes('&lt;script')&&escaped.raw[field].includes('&amp;lt;'));
+   }
+   assert.ok(!escaped.head.includes('<script> " & тест'));console.log('PASS SEO-09 built SSR escaped HTML, ampersand, quotes and Unicode');
+   assert.deepEqual((await actualMeta(special)).decoded,escaped.decoded);console.log('PASS SEO-10 built SSR deterministic repeat');
+   assert.deepEqual((await actualMeta(privatePublic[0])).decoded,sameA);
+   assert.deepEqual((await actualMeta(privatePublic[1])).decoded,sameA);
+   console.log('PASS SEO-11 built SSR ignores internal IDs, handles, SKU and private metadata');
    const children=await Promise.all(['pcat_CHILD1','pcat_CHILD2'].map(async id=>metadata((await page('/catalog?category='+id)).html)));
    assert.notEqual(children[0].title,children[1].title);assert.notEqual(children[0].description,children[1].description);
    assert.ok(children[0].title.includes('Родитель А'));assert.ok(children[1].description.includes('Родитель Б'));

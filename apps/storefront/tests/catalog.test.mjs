@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {minor,parseJson,product,formatRub,priceLabel,category} from '../src/lib/catalog.ts';
-import {canonicalPath,safeEmail,safePhone,xmlEscape} from '../src/lib/seo.ts';
+import {canonicalPath,safeEmail,safePhone,xmlEscape,productSeo} from '../src/lib/seo.ts';
 import {siteConfig} from '../src/lib/server/seo.ts';
 test('exact RUB decimals, original number token and overflow',()=>{
  assert.equal(minor('3999.99'),399999);assert.equal(minor('4000'),400000);
@@ -41,4 +41,29 @@ test('approved palette meets contrast for ink on light surfaces',()=>{
  assert.ok((lum('FFFDFB')+.05)/(lum('2A3125')+.05)>=4.5,'primary action text');
  assert.ok((lum('E2C6D6')+.05)/(lum('2A3125')+.05)>=4.5,'hover action text');
  assert.ok((lum('FAF8F4')+.05)/(lum('C8281E')+.05)>=4.5,'red accent on canvas');
+});
+
+test('product SEO uses both public fields, preserves long distinguishing ends and ignores private identity',()=>{
+ const base={title:'Зимняя композиция',description:'Праздничная композиция',composition:'Пихта и хлопок'};
+ const both=(a,b,partA,partB)=>{
+  const x=productSeo(a),y=productSeo(b);
+  for(const key of ['title','description']){
+   assert.notEqual(x[key],y[key]);assert.ok(x[key].includes(partA));assert.ok(y[key].includes(partB));
+  }
+ };
+ both(base,{...base,title:'Зимний букет'},'Зимняя композиция','Зимний букет');
+ both(base,{...base,description:'Настольная композиция'},'Праздничная композиция','Настольная композиция');
+ both(base,{...base,composition:'Пихта и шишки'},'Пихта и хлопок','Пихта и шишки');
+ both({...base,description:''},{...base,description:'',composition:'Пихта и шишки'},'Состав: Пихта и хлопок','Состав: Пихта и шишки');
+ for(const field of ['title','description','composition']){
+  const prefix='Общий префикс 🌲 '.repeat(24);
+  both({...base,[field]:prefix+'Хлопок'},{...base,[field]:prefix+'Шишки'},'Хлопок','Шишки');
+ }
+ const x=productSeo(base);
+ assert.deepEqual(productSeo({...base,id:'prod_PRIVATE_A',metadata:{secret:'PRIVATE'},handle:'private-a'}),x);
+ assert.deepEqual(productSeo({...base,id:'prod_PRIVATE_B',sku:'PRIVATE_SKU'}),x);
+ assert.deepEqual(productSeo({...base,title:'  Зимняя\t композиция\n'}),x);
+ assert.equal(productSeo({...base,description:'Cafe\u0301  🌲'}).description,productSeo({...base,description:'Café 🌲'}).description);
+ assert.ok(x.title.includes('Описание: Праздничная композиция')&&x.title.includes('Состав: Пихта и хлопок'));
+ assert.ok(x.description.includes('Описание: Праздничная композиция')&&x.description.includes('Состав: Пихта и хлопок'));
 });
