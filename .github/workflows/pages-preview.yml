@@ -1,0 +1,32 @@
+name: M2 Pages visual preview
+on:
+  push:
+    branches: [preview/pages-m2]
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - run: npm ci && npm run build
+        working-directory: apps/storefront
+      - run: node scripts/export-m2-pages.mjs
+      - name: Publish isolated static export
+        run: |
+          git fetch origin gh-pages
+          git worktree add --detach /tmp/floway-pages origin/gh-pages
+          test -f /tmp/floway-pages/development/index.html
+          if [ ! -f /tmp/floway-pages/project-info.html ]; then cp /tmp/floway-pages/index.html /tmp/floway-pages/project-info.html; fi
+          cp -a /tmp/floway-export/. /tmp/floway-pages/
+          cd /tmp/floway-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "preview: export exact M2 SSR with synthetic fixtures"
+          git push origin HEAD:gh-pages
