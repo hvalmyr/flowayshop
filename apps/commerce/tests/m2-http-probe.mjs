@@ -16,6 +16,7 @@ export async function checkStorefront({a,b,request,admin,staff,key,region,root,c
  await page('/catalog?category='+other.id,404);
  const miss=await page('/catalog?q='+encodeURIComponent('Несуществующий '+searchTitle));assert.ok(miss.html.includes('Ничего не найдено'));
  await page('/catalog?q='+encodeURIComponent('a'.repeat(121)),400);
+ const special=await page('/catalog?q='+encodeURIComponent('<script>alert(1)</script>'));assert.ok(!special.html.includes('<script>alert(1)</script>'));assert.ok(!special.html.includes(hidden.id));
  const one=(await request(a,'/store/products?region_id='+region.id+'&q='+term+'&fields=id&limit=1&order=id',{key})).data;
  const two=(await request(a,'/store/products?region_id='+region.id+'&q='+term+'&fields=id&limit=1&offset=1&order=id',{key})).data;
  assert.equal(one.count,2);assert.equal(two.count,2);assert.notEqual(one.products[0].id,two.products[0].id);

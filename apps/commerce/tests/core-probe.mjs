@@ -372,5 +372,23 @@ for(const base of [a,b]){
   await request(base,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title},expected:[409]});
   await request(base,proofPath,{method:'POST',token:staff,body:{productId:product.id},expected:[409]});
 }
+// The BFF must never emit a stale sitemap or product response while the
+// authoritative catalog is blocked, even after earlier successful reads.
+const blockedStorefront=spawn(process.execPath,['build'],{
+  cwd:new URL('../../storefront/',import.meta.url),
+  env:{...process.env,HOST:'127.0.0.1',PORT:'5174',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key,MEDUSA_REGION_ID:region.id,FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',FLOWAY_INDEXABLE:'0'},
+  stdio:['ignore','inherit','inherit']
+});
+try{
+  let healthy=false;
+  for(let i=0;i<30;i++){try{if((await fetch('http://127.0.0.1:5174/health',{signal:AbortSignal.timeout(2000)})).ok){healthy=true;break}}catch{}if(blockedStorefront.exitCode!==null)break;await sleep(250)}
+  assert.ok(healthy);
+  for(const path of ['/','/catalog','/product/'+product.id,'/sitemap.xml','/media/'+retry.id]){
+    const response=await fetch('http://127.0.0.1:5174'+path,{signal:AbortSignal.timeout(15000)});
+    assert.equal(response.status,503,path);assert.equal(response.headers.get('cache-control'),'no-store');
+    const text=await response.text();assert.ok(!text.includes('<urlset'));assert.ok(!text.includes('Синтетический М2'));
+  }
+  console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
+}finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
 await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

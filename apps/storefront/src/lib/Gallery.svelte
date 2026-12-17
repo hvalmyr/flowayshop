@@ -18,7 +18,7 @@
     <div class="controls" role="group" aria-label="Фотографии товара"><button type="button" aria-label="Предыдущая фотография" onkeydown={key} onclick={()=>move(-1)}>←</button><span aria-live="polite">{active+1} / {images.length}</span><button type="button" aria-label="Следующая фотография" onkeydown={key} onclick={()=>move(1)}>→</button></div>
   {/if}
   {#if !preview&&image&&!failed[image]}
-    <button class="action secondary" bind:this={opener} onclick={()=>dialog?.showModal()}>Увеличить фото</button>
+    <button class="action secondary" bind:this={opener} onclick={()=>{opener?.focus();dialog?.showModal()}}>Увеличить фото</button>
     <dialog bind:this={dialog} onclose={()=>opener?.focus()} aria-label={'Фото: '+title}>
       <div class="controls"><span>{active+1} / {images.length}</span><button aria-label="Закрыть фото" onclick={()=>dialog?.close()}>Закрыть ×</button></div>
       {#if image&&!failed[image]}<img src={'/media/'+image} alt={title}/>{/if}

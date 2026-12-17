@@ -55,11 +55,10 @@ try{
  await evaluate('document.querySelector("button[aria-label=\'Следующая фотография\']").focus()');
  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
  await waitFor('document.querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
- await evaluate('document.querySelector(".gallery .action").click()');
+ await evaluate('document.querySelector(".gallery .action").focus(); document.querySelector(".gallery .action").click()');
  await waitFor('document.querySelector("dialog").open');
  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
- await waitFor('!document.querySelector("dialog").open');
- assert.equal(await evaluate('document.activeElement===document.querySelector(".gallery .action")'),true);
+ await waitFor('!document.querySelector("dialog").open && document.activeElement===document.querySelector(".gallery .action")');
  assert.equal(await evaluate('window.__flowayXss===undefined'),true);
  assert.equal(await evaluate('Array.from(document.querySelectorAll(".copy")).some(e=>e.textContent.includes("<script>window.__flowayXss=1</script>"))'),true);
  await screenshot('product-1440');
