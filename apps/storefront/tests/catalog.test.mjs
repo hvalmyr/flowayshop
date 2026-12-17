@@ -37,4 +37,8 @@ test('approved palette meets contrast for ink on light surfaces',()=>{
  function lum(hex){return hex.match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)}
  for(const c of ['FAF8F4','FFFDFB','E2C6D6','F3E7ED'])assert.ok((lum(c)+.05)/(lum('2A3125')+.05)>=4.5);
  assert.ok((lum('FAF8F4')+.05)/(lum('777B70')+.05)>=3);
+ for(const c of ['FAF8F4','FFFDFB','F3E7ED'])assert.ok((lum(c)+.05)/(lum('555C50')+.05)>=4.5,'muted text');
+ assert.ok((lum('FFFDFB')+.05)/(lum('2A3125')+.05)>=4.5,'primary action text');
+ assert.ok((lum('E2C6D6')+.05)/(lum('2A3125')+.05)>=4.5,'hover action text');
+ assert.ok((lum('FAF8F4')+.05)/(lum('C8281E')+.05)>=4.5,'red accent on canvas');
 });

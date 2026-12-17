@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {setTimeout as sleep} from 'node:timers/promises';
 
-export async function checkM2Boundaries({a,key,region,product,hidden,child,searchTitle}){
+export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,noPriceProduct,product,hidden,child,searchTitle,admin}){
  assert.equal(process.env.CI,'true');assert.equal(process.env.PAYMENT_MODE,'disabled');
  const port=5180,origin='http://127.0.0.1:'+port,site='https://shop.example.invalid';
  async function withStore(backend,regionId,indexable,run){
@@ -20,6 +20,16 @@ export async function checkM2Boundaries({a,key,region,product,hidden,child,searc
  }
  async function page(path,status=200){const r=await fetch(origin+path,{signal:AbortSignal.timeout(30000),redirect:'error'});assert.equal(r.status,status,path);assert.equal(r.headers.get('cache-control'),'no-store');return {r,html:await r.text()}}
  const query='/catalog?q='+encodeURIComponent(searchTitle);
+ // Prove the native default really resolves to the alternate RUB price, and
+ // compare explicit BFF configurations against the same real product.
+ const nativeDefault=await fetch(a+'/store/products/'+priceProduct.id+'?fields=id,*variants.calculated_price',{headers:{'x-publishable-api-key':key},signal:AbortSignal.timeout(10000)});
+ assert.equal(nativeDefault.status,200);assert.equal(Number((await nativeDefault.json()).product.variants[0].calculated_price.calculated_amount),2222.22);
+ for(const [id,price] of [[region.id,'1 111,11 ₽'],[secondRegion.id,'2 222,22 ₽']]){
+  await withStore(a,id,false,async()=>{
+   const r=await page('/product/'+priceProduct.id);assert.ok(r.html.replaceAll('\u00a0',' ').includes(price),id);
+   assert.ok((await page('/product/'+noPriceProduct.id)).html.includes('Цена уточняется'));
+  });
+ }
  // Actual Medusa HTTP, not a parser mock: missing, malformed and nonexistent regions.
  for(const id of ['', 'not-a-region','reg_DOESNOTEXIST']){
   await withStore(a,id,false,async()=>{
@@ -27,9 +37,36 @@ export async function checkM2Boundaries({a,key,region,product,hidden,child,searc
    assert.ok(list.html.includes(product.id)&&!list.html.includes(hidden.id)&&list.html.includes('Цена уточняется'),id);
    assert.ok(detail.html.includes('Цена уточняется')&&!detail.html.includes('3 999,99'),id);
    assert.ok(home.html.includes('Цветы'));await page('/product/'+hidden.id,404);
+   const alternate=await page('/product/'+priceProduct.id);assert.ok(alternate.html.includes('Цена уточняется')&&!alternate.html.replaceAll('\u00a0',' ').includes('2 222,22 ₽'));
   });
  }
- console.log('PASS M2 real Medusa absent/malformed/nonexistent region list/detail/home and hidden detail');
+ console.log('PASS M2 real Medusa alternate default RUB, two configured RUB regions, missing price and absent/malformed/nonexistent region list/detail/home');
+ // Real cross-worker/native version change strictly between the two BFF reads.
+ let arm=false,oldVersion,newVersion,readVersion,proxyError;
+ const proxy=createServer(async(req,res)=>{
+  try{
+   const url=new URL(req.url,a);assert.equal(url.origin,new URL(a).origin);
+   const get=async()=>fetch(url,{headers:{'x-publishable-api-key':key},redirect:'error',signal:AbortSignal.timeout(10000)});
+   const r=await get(),body=Buffer.from(await r.arrayBuffer()),version=r.headers.get('x-floway-catalog-version');
+   if(arm&&url.pathname==='/store/product-categories'){
+    arm=false;oldVersion=version;assert.ok(oldVersion);
+    await admin('/admin/products/'+product.id,{title:searchTitle});
+    for(let i=0;i<40;i++){const latest=await get();const v=latest.headers.get('x-floway-catalog-version');await latest.arrayBuffer();if(latest.ok&&v&&v!==oldVersion){newVersion=v;break}await sleep(50)}
+    assert.ok(newVersion&&newVersion!==oldVersion);
+   }else if(url.pathname==='/store/products'&&newVersion){assert.equal(r.status,200);readVersion=version}
+   const headers={'content-type':r.headers.get('content-type')??'application/json'};if(version)headers['x-floway-catalog-version']=version;
+   res.writeHead(r.status,headers);res.end(body);
+  }catch(e){proxyError=e;res.writeHead(500);res.end()}
+ });
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ try{await withStore('http://127.0.0.1:'+proxy.address().port,region.id,false,async()=>{
+  for(const path of ['/catalog','/sitemap.xml']){
+   arm=true;oldVersion=newVersion=readVersion=undefined;
+   const bad=await page(path,503);assert.ok(!bad.html.includes(product.id));assert.equal(readVersion,newVersion);assert.notEqual(readVersion,oldVersion);
+   assert.ok((await page(path)).html.includes(product.id));
+  }
+ });assert.ifError(proxyError)}finally{await new Promise(resolve=>proxy.close(resolve))}
+ console.log('PASS M2 real catalog mutation between category/product and category/sitemap reads, 503 and stable recovery');
  // Deterministic upstream fixture: synthetic responses only, no production hooks.
  // Establish composed reads, pagination and index policy over real HTTP and actual built BFF.
  const cat='pcat_FIXTURE',cats=[{id:cat,name:'Синтетическая категория',handle:'fixture',parent_category_id:null,rank:0}];

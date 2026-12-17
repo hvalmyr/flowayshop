@@ -344,12 +344,54 @@ try {
   console.log('PASS SvelteKit BFF Store API integration');
   const {checkStorefront}=await import('./m2-http-probe.mjs');
   await checkStorefront({a,b,request,admin,staff,key,region,root,child,other,product,hidden,draft,unavailable,multi,searchTitle,ordered});
-  const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_CATEGORY:child.id,FLOWAY_M2_EMPTY_PRODUCT:multi.id,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
+  // A separate real fixture has exactly one photo; do not share the derivative
+  // until the prior hidden-category/404 checks have finished.
+  const oneBody=productBody('published',true,child.id,'m2-one-photo');
+  oneBody.title='Одна фотография '+suffix;
+  const onePhoto=(await admin('/admin/products',oneBody)).product;
+  await request(a,'/floway/staff/assets/product/'+onePhoto.id,{method:'POST',token:staff,body:{ids:[ordered[0]]}});
+  const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_CATEGORY:child.id,FLOWAY_M2_EMPTY_PRODUCT:multi.id,FLOWAY_M2_ONE_PRODUCT:onePhoto.id,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
   const browserStatus=await new Promise((resolve,reject)=>{browser.once('error',reject);browser.once('close',resolve)});
   assert.equal(browserStatus,0,'M2 actual browser probe');
   console.log('PASS M2 browser responsive, keyboard, gallery and screenshot evidence');
   const {checkM2Boundaries}=await import('./m2-boundary-probe.mjs');
-  await checkM2Boundaries({a,key,region,product,hidden,child,searchTitle});
+  // Real native Store pagination with a distinct 25-product search group.
+  const pagingTitle='Пагинация '+suffix,pagingIds=[];
+  for(let i=0;i<25;i++){
+    const body=productBody('published',true,child.id,'m2-page-'+i);
+    body.title=pagingTitle+' '+i;
+    const created=(await admin('/admin/products',body)).product;pagingIds.push(created.id);
+  }
+  pagingIds.sort();
+  for(let page=1;page<=2;page++){
+    const r=await fetch('http://127.0.0.1:5173/catalog?category='+child.id+'&q='+encodeURIComponent(pagingTitle)+'&page='+page,{signal:AbortSignal.timeout(30000)});
+    assert.equal(r.status,200);const html=await r.text();assert.ok(html.includes('25 товаров'));
+    for(const [i,id] of pagingIds.entries())assert.equal(html.includes(id),page===1?i<24:i===24);
+  }
+  console.log('PASS M2 real native category/search pagination 25 results and BFF 24/1 boundary');
+  // Real independent RUB contexts with a distinct default on disposable CI DB.
+  const secondRegion=(await admin('/admin/regions',{name:'RUB alternate '+suffix,currency_code:'rub',countries:[],automatic_taxes:false,payment_providers:['pp_floway-disabled_disabled']})).region;
+  const priceBody=productBody('published',true,child.id,'m2-region-prices');
+  priceBody.title='Контексты цены '+suffix;
+  priceBody.variants[0].prices=[
+    {currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))},
+    {currency_code:'rub',amount:JSON.rawJSON(minorToRub(111111)),rules:{region_id:region.id}},
+    {currency_code:'rub',amount:JSON.rawJSON(minorToRub(222222)),rules:{region_id:secondRegion.id}}
+  ];
+  const priceProduct=(await admin('/admin/products',priceBody)).product;
+  const missingPriceBody=productBody('published',true,child.id,'m2-no-price');missingPriceBody.variants[0].prices=[];
+  const noPriceProduct=(await admin('/admin/products',missingPriceBody)).product;
+  const setupDb=new pg.Client({connectionString:process.env.DATABASE_URL});await setupDb.connect();
+  let originalStore;
+  try{
+    // Test fixture only: production store settings mutation remains denied.
+    const stores=(await setupDb.query('select id,default_region_id from store where deleted_at is null')).rows;assert.equal(stores.length,1);originalStore=stores[0];
+    await setupDb.query('update store set default_region_id=$1 where id=$2',[secondRegion.id,originalStore.id]);
+    await checkM2Boundaries({a,key,region,secondRegion,priceProduct,noPriceProduct,product,hidden,child,searchTitle,admin});
+  }finally{
+    try{if(originalStore)await setupDb.query('update store set default_region_id=$1 where id=$2',[originalStore.default_region_id,originalStore.id])}
+    finally{await setupDb.end()}
+  }
 } finally {storefront.kill();}
 
 // Trigger a real native workflow rejection (duplicate handle) after the
