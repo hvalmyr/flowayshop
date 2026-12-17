@@ -11,11 +11,19 @@ assert.ok(chrome,'Runner Chromium is required, not silently skipped');
 const dir=await mkdtemp(join(tmpdir(),'floway-chrome-'));
 const out=process.env.FLOWAY_VISUAL_DIR;assert.ok(out);await mkdir(out,{recursive:true});
 const browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
-let ws;
+let ws,startError;
+browser.once('error',error=>{startError=error});
 try{
  let port;
- for(let i=0;i<80;i++){try{port=Number((await readFile(join(dir,'DevToolsActivePort'),'utf8')).split('\n')[0]);if(port)break}catch{}await sleep(100)}
- assert.ok(port,'Chrome started');
+ // Slow CI runners must still launch a real browser; never skip the probe.
+ const startupDeadline=Date.now()+30000;
+ while(Date.now()<startupDeadline){
+   if(startError)throw startError;
+   if(browser.exitCode!==null||browser.signalCode!==null)throw Error('Chromium exited before DevTools readiness: '+browser.exitCode+' / '+browser.signalCode);
+   try{const candidate=Number((await readFile(join(dir,'DevToolsActivePort'),'utf8')).split('\n')[0]);if(Number.isInteger(candidate)&&candidate>0&&candidate<=65535){port=candidate;break}}catch{}
+   await sleep(100);
+ }
+ assert.ok(port,'Chromium DevTools port ready within 30 seconds');
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();const tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
