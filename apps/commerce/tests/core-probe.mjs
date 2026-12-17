@@ -322,7 +322,8 @@ const searchTitle='Синтетический М2 '+suffix;
 await admin('/admin/products/'+product.id,{title:searchTitle,description:'Описание <script>window.__flowayXss=1</script>'});
 await admin('/admin/products/'+hidden.id,{title:searchTitle+' скрытый'});
 const multiBody=productBody('published',true,child.id,'m2-multi');
-multiBody.title=searchTitle+' несколько категорий';
+multiBody.title=searchTitle+' несколько категорий % _ \\ —';
+multiBody.variants[0].sku='private-sku-'+suffix;
 multiBody.categories=[{id:child.id},{id:publicInitial[0].id},{id:other.id}];
 const multi=(await admin('/admin/products',multiBody)).product;
 const storefront=spawn(process.execPath,['build'],{

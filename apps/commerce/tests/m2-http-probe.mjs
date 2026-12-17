@@ -17,6 +17,14 @@ export async function checkStorefront({a,b,request,admin,staff,key,region,root,c
  const miss=await page('/catalog?q='+encodeURIComponent('Несуществующий '+searchTitle));assert.ok(miss.html.includes('Ничего не найдено'));
  await page('/catalog?q='+encodeURIComponent('a'.repeat(121)),400);
  const special=await page('/catalog?q='+encodeURIComponent('<script>alert(1)</script>'));assert.ok(!special.html.includes('<script>alert(1)</script>'));assert.ok(!special.html.includes(hidden.id));
+ // Literal public-title semantics, including LIKE metacharacters and private SKU exclusion.
+ for(const punctuation of ['%','_','\\','—']){
+  const literal=await page('/catalog?category='+cat+'&q='+encodeURIComponent(searchTitle+' несколько категорий'+(punctuation==='%'?' %':punctuation==='_'?' % _':punctuation==='\\'?' % _ \\':' % _ \\ —')));
+  assert.ok(literal.html.includes(multi.id)&&!literal.html.includes(product.id));
+  const alone=await page('/catalog?q='+encodeURIComponent(punctuation));assert.ok(alone.html.includes(multi.id)&&!alone.html.includes(product.id)&&!alone.html.includes(hidden.id));
+ }
+ const privateSku=await page('/catalog?q='+encodeURIComponent('private-sku-'+searchTitle.split(' ').at(-1)));assert.ok(privateSku.html.includes('Ничего не найдено')&&!privateSku.html.includes(multi.id));
+ const literalMiss=await page('/catalog?q='+encodeURIComponent('%_\\'));assert.ok(literalMiss.html.includes('Ничего не найдено'));
  const one=(await request(a,'/store/products?region_id='+region.id+'&q='+term+'&fields=id&limit=1&order=id',{key})).data;
  const two=(await request(a,'/store/products?region_id='+region.id+'&q='+term+'&fields=id&limit=1&offset=1&order=id',{key})).data;
  assert.equal(one.count,2);assert.equal(two.count,2);assert.notEqual(one.products[0].id,two.products[0].id);

@@ -13,7 +13,7 @@ test('exact RUB decimals, original number token and overflow',()=>{
 const id='11111111-1111-4111-8111-111111111111';
 const fixture={id:'prod_TEST',title:'Тест',description:'<script>unsafe</script>',details:{composition:'Ель',unit:'шт.'},images:[{id,rank:0,url:'/floway/images/'+id}],metadata:{secret:'do not expose'},variants:[{calculated_price:{currency_code:'rub',calculated_amount:'3999.99'}}]};
 test('typed projection ignores private fields, rejects untrusted image URL, absent price not zero',()=>{
- const p=product(fixture);assert.deepEqual(p.images,[id]);assert.equal(priceLabel(p),'3 999,99 ₽');assert.ok(!('metadata' in p));
+ const p=product(fixture);assert.equal(priceLabel(product(fixture,false)),'Цена уточняется');assert.deepEqual(p.images,[id]);assert.equal(priceLabel(p),'3 999,99 ₽');assert.ok(!('metadata' in p));
  assert.throws(()=>product({...fixture,images:[{id,rank:0,url:'https://example.invalid/x'}]}));
  assert.throws(()=>product({...fixture,images:[{id,rank:2,url:'/floway/images/'+id}]}));
  assert.equal(priceLabel(product({...fixture,variants:[{calculated_price:{currency_code:'usd',calculated_amount:'10'}}]})),'Цена уточняется');

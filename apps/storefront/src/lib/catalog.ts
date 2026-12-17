@@ -20,14 +20,14 @@ export function category(value:unknown):Category{
   const c=record(value);if(!categoryId(c.id)||!(c.parent_category_id===null||categoryId(c.parent_category_id)))throw new Error('Invalid category');
   return {id:c.id,name:str(c.name,200,true),handle:str(c.handle,200,true),parentId:c.parent_category_id,rank:typeof c.rank==='number'&&Number.isSafeInteger(c.rank)?c.rank:0};
 }
-export function product(value:unknown):Product{
+export function product(value:unknown,allowPrices=true):Product{
   const p=record(value);if(!productId(p.id))throw new Error('Invalid product');
   const d=record(p.details);
   if(!Array.isArray(p.images)||p.images.length>50)throw new Error('Invalid gallery');
   const images=p.images.map((v,i)=>{const a=record(v);if(!assetId(a.id)||a.rank!==i||a.url!=='/floway/images/'+a.id)throw new Error('Invalid gallery');return a.id;});
   if(new Set(images).size!==images.length)throw new Error('Invalid gallery');
   const prices:number[]=[];
-  if(Array.isArray(p.variants)&&p.variants.length){
+  if(allowPrices&&Array.isArray(p.variants)&&p.variants.length){
     for(const v of p.variants){const c=record(v).calculated_price;if(!c||typeof c!=='object'||Array.isArray(c)){prices.length=0;break;}const price=record(c),n=price.currency_code==='rub'?minor(price.calculated_amount):null;if(n===null){prices.length=0;break;}prices.push(n)}
   }
   return {id:p.id,title:str(p.title,500,true),description:str(p.description,100000),images,composition:str(d.composition,10000,true),unit:str(d.unit,80,true),stemCount:positive(d.stemCount),stemLengthCm:positive(d.stemLengthCm),oldPriceMinor:positive(d.oldPriceMinor),origin:str(p.origin_country,100),prices};
