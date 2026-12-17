@@ -1,5 +1,7 @@
 <script lang="ts">
   import '../app.css';
+  import {onMount} from 'svelte';
+  onMount(()=>{const refresh=(event:PageTransitionEvent)=>{if(event.persisted)location.reload()};window.addEventListener('pageshow',refresh);return()=>window.removeEventListener('pageshow',refresh)});
   import { page } from '$app/state';
   import type { LayoutData } from './$types';
   import { canonicalPath } from '$lib/seo';

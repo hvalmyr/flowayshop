@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {minor,parseJson,product,formatRub,priceLabel,category} from '../src/lib/catalog.ts';
+import {canonicalPath,safeEmail,safePhone,xmlEscape} from '../src/lib/seo.ts';
+import {siteConfig} from '../src/lib/server/seo.ts';
+test('exact RUB decimals, original number token and overflow',()=>{
+ assert.equal(minor('3999.99'),399999);assert.equal(minor('4000'),400000);
+ assert.equal(minor('90071992547409.91'),Number.MAX_SAFE_INTEGER);
+ for(const x of ['90071992547409.92','1.001','1e3','1\n','-1','NaN','00.1',3999.99,null])assert.equal(minor(x),null);
+ assert.equal(parseJson('{"calculated_amount":3999.99000000000000001}').calculated_amount,'3999.99000000000000001');
+ assert.equal(formatRub(399999),'3 999,99 ₽');assert.equal(formatRub(400000),'4 000 ₽');
+});
+const id='11111111-1111-4111-8111-111111111111';
+const fixture={id:'prod_TEST',title:'Тест',description:'<script>unsafe</script>',details:{composition:'Ель',unit:'шт.'},images:[{id,rank:0,url:'/floway/images/'+id}],metadata:{secret:'do not expose'},variants:[{calculated_price:{currency_code:'rub',calculated_amount:'3999.99'}}]};
+test('typed projection ignores private fields, rejects untrusted image URL, absent price not zero',()=>{
+ const p=product(fixture);assert.deepEqual(p.images,[id]);assert.equal(priceLabel(p),'3 999,99 ₽');assert.ok(!('metadata' in p));
+ assert.throws(()=>product({...fixture,images:[{id,rank:0,url:'https://example.invalid/x'}]}));
+ assert.throws(()=>product({...fixture,images:[{id,rank:2,url:'/floway/images/'+id}]}));
+ assert.equal(priceLabel(product({...fixture,variants:[{calculated_price:{currency_code:'usd',calculated_amount:'10'}}]})),'Цена уточняется');
+ assert.equal(priceLabel(product({...fixture,variants:[...fixture.variants,{calculated_price:{currency_code:'rub',calculated_amount:'4000'}}]})),'3 999,99 ₽ — 4 000 ₽');
+});
+test('category parent and safe SEO links',()=>{
+ assert.equal(category({id:'pcat_X',name:'Новый год',handle:'new-year',parent_category_id:null,rank:0}).parentId,null);
+ assert.throws(()=>category({id:'pcat_X',name:'Test',handle:'test',parent_category_id:'https://example.invalid'}));
+ assert.equal(canonicalPath(new URL('https://untrusted.invalid/catalog?category=pcat_X&q=test&page=2')),'/catalog?category=pcat_X');
+ assert.equal(canonicalPath(new URL('https://untrusted.invalid/catalog?page=2')),'/catalog?page=2');
+ assert.equal(safeEmail('x@example.invalid'),'mailto:x@example.invalid');
+ assert.equal(safeEmail('x@example.invalid?bcc=y@example.invalid'),null);
+ assert.equal(safePhone('+7 (000) 000-00-00'),'tel:+70000000000');
+ assert.equal(safePhone('javascript:alert(1)'),null);assert.equal(xmlEscape('<&>'), '&lt;&amp;&gt;');
+ assert.deepEqual(siteConfig({FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',NODE_ENV:'development',FLOWAY_INDEXABLE:'1'}),{siteOrigin:'https://shop.example.invalid',indexable:false});
+ assert.equal(siteConfig({FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',NODE_ENV:'production',FLOWAY_INDEXABLE:'1'}).indexable,true);
+ assert.equal(siteConfig({FLOWAY_SITE_ORIGIN:'https://shop.example.invalid/path',NODE_ENV:'production',FLOWAY_INDEXABLE:'1'}).indexable,false);
+});
+test('approved palette meets contrast for ink on light surfaces',()=>{
+ function lum(hex){return hex.match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)}
+ for(const c of ['FAF8F4','FFFDFB','E2C6D6','F3E7ED'])assert.ok((lum(c)+.05)/(lum('2A3125')+.05)>=4.5);
+});

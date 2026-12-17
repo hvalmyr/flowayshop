@@ -317,9 +317,17 @@ assert.ok(!secondWorker.some(p=>[draft.id,hidden.id,unavailable.id].includes(p.i
 const stored=(await admin('/admin/products/'+product.id+'?fields=id,*variants')).product;
 assert.equal(stored.variants[0].manage_inventory,false);
 console.log('PASS cross-worker catalog persistence and untracked variant (not Redis lock contention proof)');
+// M2 synthetic read fixtures, using the same authorized native write path.
+const searchTitle='Синтетический М2 '+suffix;
+await admin('/admin/products/'+product.id,{title:searchTitle,description:'Описание <script>window.__flowayXss=1</script>'});
+await admin('/admin/products/'+hidden.id,{title:searchTitle+' скрытый'});
+const multiBody=productBody('published',true,child.id,'m2-multi');
+multiBody.title=searchTitle+' несколько категорий';
+multiBody.categories=[{id:child.id},{id:publicInitial[0].id},{id:other.id}];
+const multi=(await admin('/admin/products',multiBody)).product;
 const storefront=spawn(process.execPath,['build'],{
   cwd:new URL('../../storefront/',import.meta.url),
-  env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key},
+  env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key,MEDUSA_REGION_ID:region.id,FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',FLOWAY_INDEXABLE:'0'},
   stdio:['ignore','inherit','inherit']
 });
 try {
@@ -333,6 +341,11 @@ try {
   }
   assert.ok(passed,'SvelteKit server must reach real Medusa Store API');
   console.log('PASS SvelteKit BFF Store API integration');
+  const {checkStorefront}=await import('./m2-http-probe.mjs');
+  await checkStorefront({a,b,request,admin,staff,key,region,root,child,other,product,hidden,draft,unavailable,multi,searchTitle,ordered});
+  const browser=spawnSync(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
+  assert.equal(browser.status,0,'M2 actual browser probe');
+  console.log('PASS M2 browser responsive, keyboard, gallery and screenshot evidence');
 } finally {storefront.kill();}
 
 // Trigger a real native workflow rejection (duplicate handle) after the

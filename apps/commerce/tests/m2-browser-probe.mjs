@@ -1,0 +1,83 @@
+// Actual installed runner Chromium via built-in WebSocket/CDP, no npm dependency.
+import assert from 'node:assert/strict';
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtemp,readFile,rm,writeFile,mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as sleep} from 'node:timers/promises';
+assert.equal(process.env.CI,'true');
+const chrome=['google-chrome','chromium','chromium-browser'].find(name=>spawnSync('which',[name],{stdio:'ignore'}).status===0);
+assert.ok(chrome,'Runner Chromium is required, not silently skipped');
+const dir=await mkdtemp(join(tmpdir(),'floway-chrome-'));
+const out=process.env.FLOWAY_VISUAL_DIR;assert.ok(out);await mkdir(out,{recursive:true});
+const browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
+let ws;
+try{
+ let port;
+ for(let i=0;i<80;i++){try{port=Number((await readFile(join(dir,'DevToolsActivePort'),'utf8')).split('\n')[0]);if(port)break}catch{}await sleep(100)}
+ assert.ok(port,'Chrome started');
+ const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();const tab=tabs.find(x=>x.type==='page');assert.ok(tab);
+ ws=new WebSocket(tab.webSocketDebuggerUrl);
+ await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
+ const pending=new Map(),errors=[];let seq=0;
+ ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text)});
+ function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
+ async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,JSON.stringify(r.exceptionDetails));return r.result.value}
+ async function waitFor(expression){for(let i=0;i<100;i++){if(await evaluate(expression))return;await sleep(100)}throw Error('Browser condition timed out: '+expression)}
+ await send('Page.enable');await send('Runtime.enable');
+ const origin='http://127.0.0.1:5173',product=process.env.FLOWAY_M2_PRODUCT,query=process.env.FLOWAY_M2_QUERY,images=JSON.parse(process.env.FLOWAY_M2_IMAGES);
+ assert.ok(product&&query&&images.length>=2);
+ async function go(path){const url=origin+path;await send('Page.navigate',{url});await waitFor('location.href==='+JSON.stringify(url)+' && document.readyState==="complete"');await sleep(350)}
+ async function screenshot(name){const r=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(out,name+'.png'),Buffer.from(r.data,'base64'))}
+ async function viewport(width){await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})}
+ for(const width of [320,390,768,1440]){
+   await viewport(width);await go('/catalog?q='+encodeURIComponent(query));
+   await waitFor('document.querySelectorAll("article.card").length===2');
+   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth+1'),true);
+   assert.equal(await evaluate('document.querySelector("html").lang'), 'ru');
+   assert.equal(await evaluate('getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim().toUpperCase()'),'#FAF8F4');
+   assert.equal(await evaluate('Array.from(document.querySelectorAll("button")).every(b=>b.getBoundingClientRect().height>=44)'),true);
+   assert.equal(await evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches'),true);
+   await screenshot('catalog-'+width);
+ }
+ await viewport(1440);await go('/');
+ await screenshot('home-1440');
+ await go('/catalog?q='+encodeURIComponent(query));
+ await evaluate('document.querySelector("a[href="+JSON.stringify("/product/'+product+'")+"]").closest("article").querySelector(".frame").scrollIntoView({block:"center"})');
+ const pos=await evaluate('(()=>{const e=document.querySelector("a[href="+JSON.stringify("/product/'+product+'")+"]").closest("article").querySelector(".frame"),r=e.getBoundingClientRect();return {x:r.right-3,y:r.top+r.height/2}})()');
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:pos.x,y:pos.y});
+ await waitFor('document.querySelector("a[href="+JSON.stringify("/product/'+product+'")+"]").closest("article").querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
+ await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
+ await waitFor('document.querySelector("a[href="+JSON.stringify("/product/'+product+'")+"]").closest("article").querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[0]));
+ await go('/product/'+product);
+ await waitFor('document.querySelector(".frame img")?.complete');
+ assert.equal(await evaluate('document.querySelector(".frame img").naturalWidth>0'),true);
+ await evaluate('document.querySelector("button[aria-label=\'Следующая фотография\']").focus()');
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+ await waitFor('document.querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
+ await evaluate('document.querySelector(".gallery .action").click()');
+ await waitFor('document.querySelector("dialog").open');
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+ await waitFor('!document.querySelector("dialog").open');
+ assert.equal(await evaluate('document.activeElement===document.querySelector(".gallery .action")'),true);
+ assert.equal(await evaluate('window.__flowayXss===undefined'),true);
+ await screenshot('product-1440');
+ await viewport(390);await go('/product/'+product);
+ await evaluate('document.querySelector(".frame").scrollIntoView({block:"center"})');
+ const point=await evaluate('(()=>{const r=document.querySelector(".frame").getBoundingClientRect();return {x:r.left+r.width*.8,y:r.top+r.height*.5}})()');
+ await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+ await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+ await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x-100,y:point.y}]});
+ await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await waitFor('document.querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
+ await screenshot('product-390');await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+ await go('/delivery-payment');assert.equal(await evaluate('window.__flowayXss===undefined'),true);await screenshot('delivery-390');
+ await go('/contacts');await screenshot('contacts-390');
+ await go('/catalog');await evaluate('document.querySelector("#q").focus()');await send('Input.insertText',{text:query});
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ await waitFor('new URL(location.href).searchParams.get("q")==='+JSON.stringify(query)+' && document.querySelectorAll("article.card").length===2');
+ await send('Page.navigateToHistoryEntry',{entryId:(await send('Page.getNavigationHistory')).entries.at(-2).id});
+ await waitFor('location.pathname==="/catalog" && !new URL(location.href).searchParams.has("q")');
+ assert.deepEqual(errors,[],'No uncaught browser runtime exception');
+ console.log('PASS Chromium 320/390/768/1440, pointer reset, keyboard, dialog Escape/focus, touch swipe, search history and XSS');
+}finally{ws?.close();browser.kill();await sleep(250);await rm(dir,{recursive:true,force:true}).catch(()=>{})}

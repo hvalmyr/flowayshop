@@ -9,11 +9,11 @@ Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP
 | F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, manual availability enforcement and adapter feasibility proven | DONE |
 | F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, customer magic-link feasibility and replay/expiry protection, staff recovery, rate limits, denied cross-role calls, audited mutations | DONE |
 | F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | DONE |
-| D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | OPEN |
-| S-01 | P0 | M2 | D-01,F-06 | Home/catalog/categories/product gallery | Enabled category tree and products, initial New Year only, 2:3 hover/swipe/keyboard gallery, fields per product scope, empty/error states | OPEN |
-| S-04 | P0 | M2 | S-01 | Catalog search (split from S-02) | Accurate effectively visible-only results, persistent query URL, empty/error states | OPEN |
+| D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | PARTIAL |
+| S-01 | P0 | M2 | D-01,F-06 | Home/catalog/categories/product gallery | Enabled category tree and products, initial New Year only, 2:3 hover/swipe/keyboard gallery, fields per product scope, empty/error states | PARTIAL |
+| S-04 | P0 | M2 | S-01 | Catalog search (split from S-02) | Accurate effectively visible-only results, persistent query URL, empty/error states | PARTIAL |
 | S-02 | P1 | M2 | S-04 | Filter/sort/favourites | Filter/sort and URL persist, results accurate, guest favourites survive reload | OPEN |
-| S-03 | P0 | M2 | S-01 | Delivery/payment, contacts and SEO | Separate editable pages, verified links, metadata, canonical/sitemap/robots | OPEN |
+| S-03 | P0 | M2 | S-01 | Delivery/payment, contacts and SEO | Separate editable pages, verified links, metadata, canonical/sitemap/robots | PARTIAL |
 | A-01 | P0 | M3 | F-05,F-06 | Admin catalog and manual visibility | Role-gated category/subcategory CRUD and ordering, main/additional photos, price/description/composition, visibility/drafts/duplicate; no quantity/SKU input | OPEN |
 | A-02 | P0 | M3 | A-01 | Bulk photo workflow | Bulk photos and mass edits, main/order, safe drafts/retry/publish/mobile; detailed UX pending owner discussion (50 images working target) | OPEN |
 | A-03 | P1 | M3 | A-02 | CSV/XLSX import/export | Roundtrip valid rows, rejected formulas/invalid rows, no duplicates | OPEN |
@@ -55,3 +55,6 @@ Revision 3: HIGH-02 / MEDIUM-03 from review 6379468207 remediated, exact runtime
 
 ## Accepted M0/M1 — current disposition (supersedes historical pending records)
 F-01/F-02/F-03 accepted at 04d1088e1859af60d8654ad7f73a3d30db2e43a2. F-04/F-05/F-06 accepted by [HIGH-review 6379803005](https://github.com/hvalmyr/flowayshop/pull/2#pullrequestreview-6379803005) at 02b31f20da67033a69bdfbe2473fc9bf3c9abf42 (tree 3aca4796045b43b7f784bcf622abeffcd3144997), 5/5 exact CI and 29/29 unit tests. No backlog ID, priority or dependency changed. 6/26 P0 independently accepted (23.1%); 20 P0 remain. D-01/S-01/S-04/S-03 OPEN but execution gated by explicit owner authorization; S-02 P1 deferred. See [M2_PLAN.md](M2_PLAN.md). No M2 task closed or started; no merge.
+
+## M2 authorized 2026-12-17
+D-01/S-01/S-04/S-03 implementation candidate on storefront/m2; PARTIAL until exact CI and independent/visual acceptance evidence. S-02 remains OPEN/deferred; no M3 or merge. Prior M0/M1 acceptance unchanged.
