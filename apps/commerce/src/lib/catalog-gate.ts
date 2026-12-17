@@ -7,11 +7,11 @@ import {galleriesForProducts} from './core-assets';
 import { readProductDetails } from './product-details';
 
 type Category = { id: string; parent_category_id: string | null; is_active: boolean; is_internal: boolean };
-type Product = { id: string; status: string; metadata: Record<string, unknown> | null; categories: { id: string }[] | null };
+type Product = { id: string; title?: string; status: string; metadata: Record<string, unknown> | null; categories: { id: string }[] | null };
 const limit = 10000;
 
 // M1 bounded snapshot; never silently truncate a policy decision. Rework before a larger catalog.
-export async function snapshot(req: MedusaRequest, products: boolean) {
+export async function snapshot(req: MedusaRequest, products: boolean, literalQuery='') {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
   const c = await query.graph({
     entity: 'product_category',
@@ -26,12 +26,15 @@ export async function snapshot(req: MedusaRequest, products: boolean) {
   const active = categories.filter(c => policy.active(c.id)).map(c => c.id);
   if (!products) return active;
   const p = await query.graph({
-    entity: 'product', fields: ['id','status','metadata','categories.id'],
+    entity: 'product', fields: ['id','status','metadata','categories.id',...(literalQuery?['title']:[])],
     filters: {status:'published'}, pagination: {skip:0,take:limit+1},
   });
   const rows = p.data as unknown as Product[];
   if (rows.length > limit || (p.metadata?.count ?? 0) > limit) throw new Error('Catalog policy capacity exceeded');
-  return rows.filter(p => readProductDetails(p.metadata) !== null && policy.visible({
+  // Search only the public title, literally, within the already bounded
+  // authoritative snapshot. Native category/sales-channel filters and pagination
+  // still run on the resulting ID intersection. No SKU/barcode or LIKE patterns.
+  return rows.filter(p => (!literalQuery||(typeof p.title==='string'&&p.title.toLocaleLowerCase('ru').includes(literalQuery))) && readProductDetails(p.metadata) !== null && policy.visible({
     status:p.status, visible:p.metadata?.floway_visible === true,
     categoryIds:(p.categories ?? []).map(c => c.id)
   })).map(p => p.id);
@@ -75,13 +78,24 @@ export function catalogGate(products: boolean, detail: boolean) {
       void catalogReadCurrent(db,version).then(current=>{
         if(res.destroyed||res.headersSent)return;
         if(!current){res.status(503);sendJson({message:'Catalog temporarily unavailable'});return;}
+        // Public read epoch, not an authorization credential. Allows the BFF to
+        // reject mixed category/product pages and multi-page sitemap snapshots.
+        res.setHeader('X-Floway-Catalog-Version',version);
         sendJson(body);
       }).catch(()=>{
         if(!res.destroyed&&!res.headersSent){res.status(503);sendJson({message:'Catalog temporarily unavailable'});}
       });
       return res;
     }) as typeof res.json;
-    const allowed = await snapshot(req, products);
+    let literalQuery='';
+    if(products&&req.filterableFields?.q!==undefined){
+      const q=req.filterableFields.q;
+      if(typeof q!=='string'||q.length>120||/[\u0000-\u001f\u007f]/u.test(q)){res.status(400).json({message:'Invalid search query'});return;}
+      literalQuery=q.trim().toLocaleLowerCase('ru');
+      // Do not let the native free-text filter widen matching to private variant fields.
+      delete req.filterableFields.q;
+    }
+    const allowed = await snapshot(req, products, literalQuery);
     const ids = narrowIds(allowed, req.filterableFields?.id);
     narrowFields(req, products ? productFields : categoryFields);
     if (products) {

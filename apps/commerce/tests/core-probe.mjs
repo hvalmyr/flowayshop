@@ -317,9 +317,18 @@ assert.ok(!secondWorker.some(p=>[draft.id,hidden.id,unavailable.id].includes(p.i
 const stored=(await admin('/admin/products/'+product.id+'?fields=id,*variants')).product;
 assert.equal(stored.variants[0].manage_inventory,false);
 console.log('PASS cross-worker catalog persistence and untracked variant (not Redis lock contention proof)');
+// M2 synthetic read fixtures, using the same authorized native write path.
+const searchTitle='Синтетический М2 '+suffix;
+await admin('/admin/products/'+product.id,{title:searchTitle,description:'Описание <script>window.__flowayXss=1</script>'});
+await admin('/admin/products/'+hidden.id,{title:searchTitle+' скрытый'});
+const multiBody=productBody('published',true,child.id,'m2-multi');
+multiBody.title=searchTitle+' несколько категорий % _ \\ —';
+multiBody.variants[0].sku='private-sku-'+suffix;
+multiBody.categories=[{id:child.id},{id:publicInitial[0].id},{id:other.id}];
+const multi=(await admin('/admin/products',multiBody)).product;
 const storefront=spawn(process.execPath,['build'],{
   cwd:new URL('../../storefront/',import.meta.url),
-  env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key},
+  env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key,MEDUSA_REGION_ID:region.id,FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',FLOWAY_INDEXABLE:'0'},
   stdio:['ignore','inherit','inherit']
 });
 try {
@@ -333,6 +342,58 @@ try {
   }
   assert.ok(passed,'SvelteKit server must reach real Medusa Store API');
   console.log('PASS SvelteKit BFF Store API integration');
+  const {checkStorefront}=await import('./m2-http-probe.mjs');
+  await checkStorefront({a,b,request,admin,staff,key,region,root,child,other,product,hidden,draft,unavailable,multi,searchTitle,ordered});
+  // A separate real fixture has exactly one photo; do not share the derivative
+  // until the prior hidden-category/404 checks have finished.
+  const oneBody=productBody('published',true,child.id,'m2-one-photo');
+  oneBody.title='Одна фотография '+suffix;
+  const onePhoto=(await admin('/admin/products',oneBody)).product;
+  await request(a,'/floway/staff/assets/product/'+onePhoto.id,{method:'POST',token:staff,body:{ids:[ordered[0]]}});
+  const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_CATEGORY:child.id,FLOWAY_M2_EMPTY_PRODUCT:multi.id,FLOWAY_M2_ONE_PRODUCT:onePhoto.id,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
+  const browserStatus=await new Promise((resolve,reject)=>{browser.once('error',reject);browser.once('close',resolve)});
+  assert.equal(browserStatus,0,'M2 actual browser probe');
+  console.log('PASS M2 browser responsive, keyboard, gallery and screenshot evidence');
+  const {checkM2Boundaries}=await import('./m2-boundary-probe.mjs');
+  // Real native Store pagination with a distinct 25-product search group.
+  const pagingTitle='Пагинация '+suffix,pagingIds=[];
+  for(let i=0;i<25;i++){
+    const body=productBody('published',true,child.id,'m2-page-'+i);
+    body.title=pagingTitle+' '+i;
+    const created=(await admin('/admin/products',body)).product;pagingIds.push(created.id);
+  }
+  pagingIds.sort();
+  for(let page=1;page<=2;page++){
+    const r=await fetch('http://127.0.0.1:5173/catalog?category='+child.id+'&q='+encodeURIComponent(pagingTitle)+'&page='+page,{signal:AbortSignal.timeout(30000)});
+    assert.equal(r.status,200);const html=await r.text();assert.ok(html.includes('25 товаров'));
+    for(const [i,id] of pagingIds.entries())assert.equal(html.includes(id),page===1?i<24:i===24);
+  }
+  const past=await fetch('http://127.0.0.1:5173/catalog?category='+child.id+'&q='+encodeURIComponent(pagingTitle)+'&page=3',{signal:AbortSignal.timeout(30000)});
+  assert.equal(past.status,404);assert.equal(past.headers.get('x-robots-tag'),'noindex, nofollow');assert.ok(!(await past.text()).includes('rel="canonical"'));
+  console.log('PASS M2 real native category/search pagination 25 results and BFF 24/1 boundary');
+  // Real independent RUB contexts with a distinct default on disposable CI DB.
+  const secondRegion=(await admin('/admin/regions',{name:'RUB alternate '+suffix,currency_code:'rub',countries:[],automatic_taxes:false,payment_providers:['pp_floway-disabled_disabled']})).region;
+  const priceBody=productBody('published',true,child.id,'m2-region-prices');
+  priceBody.title='Контексты цены '+suffix;
+  priceBody.variants[0].prices=[
+    {currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))},
+    {currency_code:'rub',amount:JSON.rawJSON(minorToRub(111111)),rules:{region_id:region.id}},
+    {currency_code:'rub',amount:JSON.rawJSON(minorToRub(222222)),rules:{region_id:secondRegion.id}}
+  ];
+  const priceProduct=(await admin('/admin/products',priceBody)).product;
+  const missingPriceBody=productBody('published',true,child.id,'m2-no-price');missingPriceBody.variants[0].prices=[];
+  const noPriceProduct=(await admin('/admin/products',missingPriceBody)).product;
+  const setupDb=new pg.Client({connectionString:process.env.DATABASE_URL});await setupDb.connect();
+  let originalStore;
+  try{
+    // Test fixture only: production store settings mutation remains denied.
+    const stores=(await setupDb.query('select id,default_region_id from store where deleted_at is null')).rows;assert.equal(stores.length,1);originalStore=stores[0];
+    await setupDb.query('update store set default_region_id=$1 where id=$2',[secondRegion.id,originalStore.id]);
+    await checkM2Boundaries({a,key,region,secondRegion,priceProduct,noPriceProduct,product,hidden,child,searchTitle,admin});
+  }finally{
+    try{if(originalStore)await setupDb.query('update store set default_region_id=$1 where id=$2',[originalStore.default_region_id,originalStore.id])}
+    finally{await setupDb.end()}
+  }
 } finally {storefront.kill();}
 
 // Trigger a real native workflow rejection (duplicate handle) after the
@@ -359,5 +420,23 @@ for(const base of [a,b]){
   await request(base,'/admin/products/'+product.id,{method:'POST',token:staff,body:{title:product.title},expected:[409]});
   await request(base,proofPath,{method:'POST',token:staff,body:{productId:product.id},expected:[409]});
 }
+// The BFF must never emit a stale sitemap or product response while the
+// authoritative catalog is blocked, even after earlier successful reads.
+const blockedStorefront=spawn(process.execPath,['build'],{
+  cwd:new URL('../../storefront/',import.meta.url),
+  env:{...process.env,HOST:'127.0.0.1',PORT:'5174',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key,MEDUSA_REGION_ID:region.id,FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',FLOWAY_INDEXABLE:'0'},
+  stdio:['ignore','inherit','inherit']
+});
+try{
+  let healthy=false;
+  for(let i=0;i<30;i++){try{if((await fetch('http://127.0.0.1:5174/health',{signal:AbortSignal.timeout(2000)})).ok){healthy=true;break}}catch{}if(blockedStorefront.exitCode!==null)break;await sleep(250)}
+  assert.ok(healthy);
+  for(const path of ['/','/catalog','/product/'+product.id,'/sitemap.xml','/media/'+retry.id]){
+    const response=await fetch('http://127.0.0.1:5174'+path,{signal:AbortSignal.timeout(15000)});
+    assert.equal(response.status,503,path);assert.equal(response.headers.get('cache-control'),'no-store');
+    const text=await response.text();assert.ok(!text.includes('<urlset'));assert.ok(!text.includes('Синтетический М2'));
+  }
+  console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
+}finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
 await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

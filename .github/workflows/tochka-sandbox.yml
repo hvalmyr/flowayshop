@@ -1,12 +1,7 @@
 name: Tochka static sandbox shape
 on:
   push:
-    branches: [core/m1]
-    paths:
-      - '.github/workflows/tochka-sandbox.yml'
-      - 'docs/M1_REVIEW.md'
-      - 'apps/commerce/tests/tochka-sandbox-probe.mjs'
-      - 'apps/commerce/src/lib/tochka-contract.ts'
+    branches: [core/m1, storefront/m2]
 permissions:
   contents: read
 jobs:
