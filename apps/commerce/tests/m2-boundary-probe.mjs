@@ -79,8 +79,8 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
  const longPrefix='Общий префикс 🌲 '.repeat(24);
  const seoFixtures=[];
  const addSeo=(overrides={},privateFields={})=>{
-  const {title,description,composition}={...seoBase,...overrides};
-  const row={...privateFields,id:'prod_SEO'+String(seoFixtures.length).padStart(3,'0'),title,description,origin_country:null,details:{composition,unit:'шт.'},images:[]};
+  const {title,description,composition,unit='шт.',stemCount,stemLengthCm,origin=null}={...seoBase,...overrides};
+  const row={...privateFields,id:'prod_SEO'+String(seoFixtures.length).padStart(3,'0'),title,description,origin_country:origin,details:{composition,unit,...(stemCount===undefined?{}:{stemCount}),...(stemLengthCm===undefined?{}:{stemLengthCm})},images:[]};
   seoFixtures.push(row);return row;
  };
  const seoPairs=[
@@ -91,6 +91,16 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
   ...['title','description','composition'].map((field,i)=>['SEO-0'+(i+5),addSeo({[field]:longPrefix+'Хлопок'}),addSeo({[field]:longPrefix+'Шишки'}),'Хлопок','Шишки'])
  ];
  const samePublic=[addSeo(),addSeo()];
+ const middlePre='Свежие цветы собраны вручную и аккуратно упакованы для подарка. Композиция подходит для любого праздника. '.repeat(2);
+ const middlePost=' Букет следует поставить в чистую вазу с прохладной водой, подрезать стебли и ежедневно менять воду.'.repeat(2);
+ const specPairs=[
+  ['SEO-12',addSeo({stemCount:7}),addSeo({stemCount:15}),'Стеблей: 7','Стеблей: 15'],
+  ['SEO-13',addSeo({stemLengthCm:40}),addSeo({stemLengthCm:60}),'Длина стебля: 40 см','Длина стебля: 60 см'],
+  ['SEO-14',addSeo({origin:'Россия'}),addSeo({origin:'Эквадор'}),'Страна происхождения: Россия','Страна происхождения: Эквадор'],
+  ['SEO-15',addSeo({unit:'шт.'}),addSeo({unit:'упак.'}),'Единица продажи: шт.','Единица продажи: упак.'],
+  ...['description','composition'].map((field,i)=>['SEO-'+(16+i),addSeo({[field]:middlePre+'7 роз.'+middlePost}),addSeo({[field]:middlePre+'15 роз.'+middlePost}),'7 роз.','15 роз.'])
+ ];
+ const graphemeFixture=addSeo({description:'А'.repeat(89)+'x\u0338'+'Б'.repeat(148)+'x\u0338'+'В'.repeat(88)});
  const privatePublic=[addSeo({}, {handle:'private-handle-a',metadata:{secret:'private-secret-a'},sku:'private-sku-a'}),addSeo({}, {handle:'private-handle-b',metadata:{secret:'private-secret-b'},sku:'private-sku-b'})];
  const special=addSeo({title:'Товар <script> " & тест',description:'Cafe\u0301\t 🌲 &lt; " &',composition:"Ель <ветка> & 'хлопок'"});
  let mode='stable',calls=[],fixtureError,visibleCount=rows.length;
@@ -199,6 +209,25 @@ export async function checkM2Boundaries({a,key,region,secondRegion,priceProduct,
    assert.deepEqual((await actualMeta(privatePublic[0])).decoded,sameA);
    assert.deepEqual((await actualMeta(privatePublic[1])).decoded,sameA);
    console.log('PASS SEO-11 built SSR ignores internal IDs, handles, SKU and private metadata');
+   for(const [id,a,b,partA,partB] of specPairs){
+    const x=(await actualMeta(a)).decoded,y=(await actualMeta(b)).decoded;
+    for(const field of ['title','description']){
+     assert.notEqual(x[field],y[field],id+' '+field);
+     assert.ok(x[field].includes(partA)&&y[field].includes(partB),id+' real public distinction '+field);
+     assert.ok(x[field].includes(seoBase.title)&&y[field].includes(seoBase.title),id+' full title');
+    }
+    console.log('PASS '+id+' built SSR meaningful public distinction');
+   }
+   for(const field of ['title','description']){
+    assert.ok(!/Стеблей:|Длина стебля:|Страна происхождения:/.test(sameA[field]));
+    assert.ok(sameA[field].includes('Единица продажи: шт.'));
+   }
+   const graphemeMeta=(await actualMeta(graphemeFixture)).decoded;
+   for(const field of ['title','description']){
+    assert.ok(!/…\p{Mark}/u.test(graphemeMeta[field]));
+    assert.ok(!graphemeMeta[field].includes('x…'));
+   }
+   console.log('PASS SEO-18 built SSR missing optional facts and grapheme-safe excerpts');
    const children=await Promise.all(['pcat_CHILD1','pcat_CHILD2'].map(async id=>metadata((await page('/catalog?category='+id)).html)));
    assert.notEqual(children[0].title,children[1].title);assert.notEqual(children[0].description,children[1].description);
    assert.ok(children[0].title.includes('Родитель А'));assert.ok(children[1].description.includes('Родитель Б'));

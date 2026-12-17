@@ -67,3 +67,40 @@ test('product SEO uses both public fields, preserves long distinguishing ends an
  assert.ok(x.title.includes('Описание: Праздничная композиция')&&x.title.includes('Состав: Пихта и хлопок'));
  assert.ok(x.description.includes('Описание: Праздничная композиция')&&x.description.includes('Состав: Пихта и хлопок'));
 });
+
+// Explicit short public specifications, representative long middles and grapheme boundaries.
+test('product SEO distinguishes stable public specifications and meaningful middle text',()=>{
+ const base={title:'Букет роз',description:'Букет из красных роз',composition:'Красные розы',unit:'шт.',stemCount:7,stemLengthCm:40,origin:'Россия'};
+ const both=(a,b,partA,partB)=>{
+  const x=productSeo(a),y=productSeo(b);
+  for(const key of ['title','description']){
+   assert.notEqual(x[key],y[key]);assert.ok(x[key].includes(partA));assert.ok(y[key].includes(partB));
+  }
+ };
+ both(base,{...base,stemCount:15},'Стеблей: 7','Стеблей: 15');
+ both(base,{...base,stemLengthCm:60},'Длина стебля: 40 см','Длина стебля: 60 см');
+ both(base,{...base,origin:'Эквадор'},'Страна происхождения: Россия','Страна происхождения: Эквадор');
+ both(base,{...base,unit:'упак.'},'Единица продажи: шт.','Единица продажи: упак.');
+ const absent={...base,stemCount:null,stemLengthCm:null,origin:''};
+ const missing=productSeo(absent);
+ for(const key of ['title','description']){
+  assert.ok(!/Стеблей:|Длина стебля:|Страна происхождения:/.test(missing[key]));
+  assert.ok(missing[key].includes('Единица продажи: шт.'));
+ }
+ assert.deepEqual(productSeo({...base,origin:'  Россия  ',unit:' шт. '}),productSeo(base));
+ assert.deepEqual(productSeo({...base,id:'private',sku:'secret',prices:[100],oldPriceMinor:200,images:['internal-image']}),productSeo(base));
+ const pre='Свежие цветы собраны вручную и аккуратно упакованы для подарка. Композиция подходит для любого праздника. '.repeat(2);
+ const post=' Букет следует поставить в чистую вазу с прохладной водой, подрезать стебли и ежедневно менять воду.'.repeat(2);
+ for(const field of ['description','composition']){
+  both({...base,[field]:pre+'7 роз.'+post},{...base,[field]:pre+'15 роз.'+post},'7 роз.','15 роз.');
+  both({...base,[field]:'Хлопок '+post},{...base,[field]:'Шишки '+post},'Хлопок','Шишки');
+ }
+ const grapheme='x\u0338';
+ const text='А'.repeat(89)+grapheme+'Б'.repeat(148)+grapheme+'В'.repeat(88);
+ const meta=productSeo({...base,description:text});
+ for(const key of ['title','description']){
+  assert.ok(!/…\p{Mark}/u.test(meta[key]));
+  assert.ok(!meta[key].includes('x…'));
+  assert.ok(meta[key].startsWith(base.title+' — '));
+ }
+});
