@@ -7,7 +7,9 @@ export const load:PageServerLoad=async({url,setHeaders})=>{
   const selected=url.searchParams.get('category')??'',raw=url.searchParams.get('page')??'1';
   if(selected&&!categoryId(selected))error(404,'Категория не найдена');
   if(!/^[1-9][0-9]{0,2}$/.test(raw)||Number(raw)>417)error(404,'Страница не найдена');
+  const q=(url.searchParams.get('q')??'').trim();
+  if(q.length>120||/[\u0000-\u001f\u007f]/u.test(q))error(400,'Некорректный запрос');
   const page=Number(raw);let tree;try{tree=await categories()}catch{return unavailable()}
   if(selected&&!tree.some(c=>c.id===selected))error(404,'Категория не найдена');
-  try{const result=await products({offset:(page-1)*pageSize,category:selected});return {categories:tree,selected,products:result.items,count:result.count,page,pageSize,q:''}}catch{return unavailable()}
+  try{const result=await products({offset:(page-1)*pageSize,category:selected,q});return {categories:tree,selected,products:result.items,count:result.count,page,pageSize,q}}catch{return unavailable()}
 };
