@@ -27,12 +27,12 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();const tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0;let intercept=null;
- ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);else if(m.method==='Fetch.requestPaused'){const {requestId,request}=m.params;const status=intercept?.(request.url);const action=status===-1?sleep(650).then(()=>send('Fetch.continueRequest',{requestId})):status?send('Fetch.fulfillRequest',{requestId,responseCode:status,body:''}):send('Fetch.continueRequest',{requestId});action.catch(e=>errors.push(String(e)))}});
+ const pending=new Map(),errors=[];let seq=0;let intercept=null,intercepted=[];
+ ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);else if(m.method==='Fetch.requestPaused'){const {requestId,request}=m.params;const status=intercept?.(request.url);if(status)intercepted.push({url:request.url,status});const action=status===-1?sleep(650).then(()=>send('Fetch.continueRequest',{requestId})):status?send('Fetch.fulfillRequest',{requestId,responseCode:status,responseHeaders:[{name:'Cache-Control',value:'no-store'},{name:'Content-Type',value:'text/plain'}],body:''}):send('Fetch.continueRequest',{requestId});action.catch(e=>errors.push(String(e)))}});
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
  async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,JSON.stringify(r.exceptionDetails));return r.result.value}
  async function waitFor(expression){for(let i=0;i<100;i++){try{if(await evaluate(expression))return}catch{}await sleep(100)}throw Error('Browser condition timed out: '+expression)}
- await send('Page.enable');await send('Runtime.enable');
+ await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
  const origin='http://127.0.0.1:5173',product=process.env.FLOWAY_M2_PRODUCT,query=process.env.FLOWAY_M2_QUERY,images=JSON.parse(process.env.FLOWAY_M2_IMAGES);
  assert.ok(product&&query&&images.length>=2);
  async function go(path){const url=origin+path;await send('Page.navigate',{url});await waitFor('location.href==='+JSON.stringify(url)+' && document.readyState==="complete"');await sleep(350)}
@@ -53,7 +53,7 @@ try{
  assert.ok(await evaluate('document.querySelector(".hero-image img")?.naturalWidth>0'),'real hero has a derivative');
  await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
  intercept=url=>url.startsWith(origin+'/media/')?503:0;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/media/*'}]});
- await go('/');await waitFor('document.querySelector(".hero-image [role=status]")');await screenshot('home-hero-error-1440');
+ await send('Network.clearBrowserCache');await go('/?image-probe=hero');await waitFor('document.querySelector(".hero-image [role=status]")');assert.ok(intercepted.some(x=>x.status===503));await screenshot('home-hero-error-1440');
  await send('Fetch.disable');intercept=null;
  await go('/catalog?q='+encodeURIComponent(query));
  await evaluate('document.querySelector("a[href="+JSON.stringify("/product/'+product+'")+"]").closest("article").querySelector(".frame").scrollIntoView({block:"center"})');
@@ -76,28 +76,44 @@ try{
  assert.equal(await evaluate('Array.from(document.querySelectorAll(".copy")).some(e=>e.textContent.includes("<script>window.__flowayXss=1</script>"))'),true);
  await evaluate('scrollTo(0,0)');await screenshot('product-1440');
  // The current photograph must not determine dialog lifetime or return focus.
- await go('/product/'+product);await waitFor('document.querySelector(".frame img")?.naturalWidth>0');
- const frameHeight=await evaluate('document.querySelector(".frame").getBoundingClientRect().height');
- // Real network delay injected at CDP request boundary, not a fake component.
- intercept=url=>url===origin+'/media/'+images[1]?-1:0;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/media/*'}]});
+ // Use a fresh document for each outcome and enable interception before loading it.
+ async function freshProduct(tag){
+   await send('Page.navigate',{url:'about:blank'});await waitFor('location.href==="about:blank"');
+   await send('Network.clearBrowserCache');
+   await go('/product/'+product+'?image-probe='+tag);
+   await waitFor('document.querySelector(".frame img")?.naturalWidth>0');
+ }
+ intercept=url=>url===origin+'/media/'+images[1]?-1:0;intercepted=[];
+ await send('Fetch.enable',{patterns:[{urlPattern:origin+'/media/*'}]});
+ await freshProduct('slow');
+ const slowHeight=await evaluate('document.querySelector(".frame").getBoundingClientRect().height');
  await evaluate('document.querySelector(".gallery button[aria-label=\'Следующая фотография\']").click()');
- assert.equal(await evaluate('document.querySelector(".frame").getBoundingClientRect().height'),frameHeight);
- await waitFor('document.querySelector(".frame img")?.naturalWidth>0');await send('Fetch.disable');intercept=null;
- await evaluate('document.querySelector(".gallery button[aria-label=\'Предыдущая фотография\']").click()');await waitFor('document.querySelector(".frame img")?.naturalWidth>0');
- await evaluate('document.querySelector(".gallery .action").click()');await waitFor('document.querySelector("dialog").open');await screenshot('product-modal-1440');
- await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
+ await waitFor('document.querySelector(".frame img")?.getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
+ assert.equal(await evaluate('document.querySelector(".frame").getBoundingClientRect().height'),slowHeight);
+ await waitFor('document.querySelector(".frame img")?.naturalWidth>0');
+ assert.ok(intercepted.some(x=>x.status===-1),'real delayed derivative request');
+ await send('Fetch.disable');intercept=null;
  for(const status of [404,503]){
-   intercept=url=>url===origin+'/media/'+images[1]?status:0;
+   intercept=url=>url===origin+'/media/'+images[1]?status:0;intercepted=[];
    await send('Fetch.enable',{patterns:[{urlPattern:origin+'/media/*'}]});
+   await freshProduct(String(status));
+   const frameHeight=await evaluate('document.querySelector(".frame").getBoundingClientRect().height');
+   await evaluate('document.querySelector(".gallery .action").click()');await waitFor('document.querySelector("dialog").open');
+   if(status===404)await screenshot('product-modal-1440');
    await evaluate('document.querySelector("dialog button[aria-label=\'Следующее фото\']").click()');
-   await waitFor('document.querySelector("dialog[open] .modal-frame [role=status]")');
+   try{await waitFor('document.querySelector("dialog[open] .modal-frame [role=status]")')}
+   catch(e){console.error('Image failure diagnostic',JSON.stringify({intercepted,errors,dom:await evaluate('({dialog:document.querySelector("dialog")?.open,frame:document.querySelector(".frame")?.innerHTML,modal:document.querySelector(".modal-frame")?.innerHTML})')}));throw e}
+   assert.ok(intercepted.some(x=>x.status===status),'real intercepted derivative '+status);
    assert.equal(await evaluate('document.querySelector(".frame").getBoundingClientRect().height'),frameHeight);
    await screenshot('product-modal-'+status);
    await send('Fetch.disable');intercept=null;
-   await evaluate('document.querySelector("dialog .modal-frame button").click()');await waitFor('document.querySelector("dialog img")?.naturalWidth>0');
-   await evaluate('document.querySelector("dialog button[aria-label=\'Предыдущее фото\']").click()');await waitFor('document.querySelector("dialog img")?.naturalWidth>0');
+   await evaluate('document.querySelector("dialog .modal-frame button").click()');
+   await waitFor('document.querySelector("dialog img")?.naturalWidth>0 && document.querySelector("dialog img").getAttribute("src").includes("?retry=1")');
+   if(status===404){
+     await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+   }else await evaluate('document.querySelector("dialog button[aria-label=\'Закрыть фото\']").click()');
+   await waitFor('!document.querySelector("dialog").open && document.activeElement===document.querySelector(".gallery .action")');
  }
- await evaluate('document.querySelector("dialog button[aria-label=\'Закрыть фото\']").click()');await waitFor('!document.querySelector("dialog").open && document.activeElement===document.querySelector(".gallery .action")');
  const emptyProduct=process.env.FLOWAY_M2_EMPTY_PRODUCT;assert.ok(emptyProduct);
  await go('/product/'+emptyProduct);assert.equal(await evaluate('!document.querySelector(".gallery dialog")&&!document.querySelector(".gallery button")&&!!document.querySelector(".frame [role=status]")'),true);await screenshot('product-no-image-1440');
  const oneProduct=process.env.FLOWAY_M2_ONE_PRODUCT;assert.ok(oneProduct);await go('/product/'+oneProduct);await waitFor('document.querySelector(".frame img")?.naturalWidth>0');assert.equal(await evaluate('!document.querySelector(".gallery button[aria-label=\'Следующая фотография\']")&&!!document.querySelector(".gallery .action")'),true);await screenshot('product-one-image-1440');

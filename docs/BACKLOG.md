@@ -89,3 +89,7 @@ On d8ce7c37: both Storefront unit suites 4/4 passed; both svelte-check jobs fail
 
 ## Expanded acceptance evidence (pending exact execution)
 Prior d8ce7c37 Commerce push/PR jobs 154096900286/154096923114 completed success, including preserved M1 regression and original Chromium; Storefront checks failed solely on three image-event types. Follow-up 5841dee5 fixed typecheck; both Storefront jobs completed success. Added real native 25-product pagination, alternate default/two RUB contexts and missing price fixtures, one-image gallery, slow and hero error browser cases, real intervening catalog mutation and fail-closed composed BFF reads plus explicit contrast assertions. Default region fixture only changes disposable CI DB and restores in finally; no staff or production write permission expanded. Existing M1/M2 assertions retained; all new tests require exact fresh execution, owner visual approval and independent review. No merge/M3.
+
+
+## Browser error-path follow-up
+5841dee5 push Core reached real SSR but the added dialog error assertion timed out. Earlier image happy-path tests did pass on d8ce7c37; the new failure evidence remains unresolved. Added per-image retry URL to bypass renderer's failed response cache, check already-failed images during hydration, fresh documents with cache disabled before actual CDP 404/503/slow interception, explicit interception receipts and failure diagnostics. No assertion removed in intent; still need exact CI. M2 remains PARTIAL.
