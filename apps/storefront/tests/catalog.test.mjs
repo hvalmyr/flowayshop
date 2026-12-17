@@ -24,6 +24,7 @@ test('category parent and safe SEO links',()=>{
  assert.throws(()=>category({id:'pcat_X',name:'Test',handle:'test',parent_category_id:'https://example.invalid'}));
  assert.equal(canonicalPath(new URL('https://untrusted.invalid/catalog?category=pcat_X&q=test&page=2')),'/catalog?category=pcat_X');
  assert.equal(canonicalPath(new URL('https://untrusted.invalid/catalog?page=2')),'/catalog?page=2');
+ assert.equal(canonicalPath(new URL('https://shop.example.invalid//untrusted.invalid')),'/');
  assert.equal(safeEmail('x@example.invalid'),'mailto:x@example.invalid');
  assert.equal(safeEmail('x@example.invalid?bcc=y@example.invalid'),null);
  assert.equal(safePhone('+7 (000) 000-00-00'),'tel:+70000000000');

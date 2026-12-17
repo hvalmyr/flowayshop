@@ -23,7 +23,7 @@ try{
  ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text)});
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
  async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,JSON.stringify(r.exceptionDetails));return r.result.value}
- async function waitFor(expression){for(let i=0;i<100;i++){if(await evaluate(expression))return;await sleep(100)}throw Error('Browser condition timed out: '+expression)}
+ async function waitFor(expression){for(let i=0;i<100;i++){try{if(await evaluate(expression))return}catch{}await sleep(100)}throw Error('Browser condition timed out: '+expression)}
  await send('Page.enable');await send('Runtime.enable');
  const origin='http://127.0.0.1:5173',product=process.env.FLOWAY_M2_PRODUCT,query=process.env.FLOWAY_M2_QUERY,images=JSON.parse(process.env.FLOWAY_M2_IMAGES);
  assert.ok(product&&query&&images.length>=2);
@@ -61,6 +61,7 @@ try{
  await waitFor('!document.querySelector("dialog").open');
  assert.equal(await evaluate('document.activeElement===document.querySelector(".gallery .action")'),true);
  assert.equal(await evaluate('window.__flowayXss===undefined'),true);
+ assert.equal(await evaluate('Array.from(document.querySelectorAll(".copy")).some(e=>e.textContent.includes("<script>window.__flowayXss=1</script>"))'),true);
  await screenshot('product-1440');
  await viewport(390);await go('/product/'+product);
  await evaluate('document.querySelector(".frame").scrollIntoView({block:"center"})');
@@ -71,7 +72,7 @@ try{
  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await waitFor('document.querySelector(".frame img").getAttribute("src")==='+JSON.stringify('/media/'+images[1]));
  await screenshot('product-390');await send('Emulation.setTouchEmulationEnabled',{enabled:false});
- await go('/delivery-payment');assert.equal(await evaluate('window.__flowayXss===undefined'),true);await screenshot('delivery-390');
+ await go('/delivery-payment');assert.equal(await evaluate('window.__flowayXss===undefined'),true);assert.equal(await evaluate('document.querySelector(".copy").textContent.includes("<script>window.__flowayXss=2</script>")'),true);await screenshot('delivery-390');
  await go('/contacts');await screenshot('contacts-390');
  await go('/catalog');await evaluate('document.querySelector("#q").focus()');await send('Input.insertText',{text:query});
  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});

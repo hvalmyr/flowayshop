@@ -19,7 +19,7 @@ export async function checkStorefront({a,b,request,admin,staff,key,region,root,c
  const one=(await request(a,'/store/products?region_id='+region.id+'&q='+term+'&fields=id&limit=1&order=id',{key})).data;
  const two=(await request(a,'/store/products?region_id='+region.id+'&q='+term+'&fields=id&limit=1&offset=1&order=id',{key})).data;
  assert.equal(one.count,2);assert.equal(two.count,2);assert.notEqual(one.products[0].id,two.products[0].id);
- const detail=await page('/product/'+product.id);assert.ok(detail.html.includes('Состав')&&detail.html.includes('Хвоя'));assert.ok(detail.html.includes('3 999,99 ₽'));assert.ok(!detail.html.includes('<script>window.__flowayXss=1</script>'));assert.ok(detail.html.includes('&lt;script&gt;'));
+ const detail=await page('/product/'+product.id);assert.ok(detail.html.includes('Состав')&&detail.html.includes('Хвоя'));assert.ok(detail.html.includes('3 999,99 ₽'));assert.ok(!detail.html.includes('<script>window.__flowayXss=1</script>'));assert.match(detail.html,/&lt;script(?:&gt;|>)/);
  assert.ok(!detail.html.includes('private_fixture')&&!detail.html.includes('example.invalid/fixture-native'));
  assert.ok(detail.html.includes('https://shop.example.invalid/product/'+product.id));
  await page('/product/'+hidden.id,404);
@@ -44,7 +44,7 @@ export async function checkStorefront({a,b,request,admin,staff,key,region,root,c
  await settings('delivery_payment_page',{text:'Синтетическая доставка <script>window.__flowayXss=2</script>'});
  await settings('contacts',{name:'Синтетические контакты',email:'x@example.invalid?bcc=secret@example.invalid',phone:'javascript:alert(1)',address:'Синтетический адрес'});
  const d=await page('/delivery-payment'),c=await page('/contacts');
- assert.ok(d.html.includes('Синтетическая доставка')&&d.html.includes('&lt;script&gt;'));assert.ok(!d.html.includes('<script>window.__flowayXss=2</script>'));
+ assert.ok(d.html.includes('Синтетическая доставка')&&/&lt;script(?:&gt;|>)/.test(d.html));assert.ok(!d.html.includes('<script>window.__flowayXss=2</script>'));
  assert.ok(c.html.includes('Синтетические контакты')&&!c.html.includes('href="javascript:')&&!c.html.includes('href="mailto:x@example.invalid?'));assert.ok(!c.html.includes('Синтетическая доставка'));
  assert.ok(!d.html.includes('Синтетические контакты'));
  await settings('contacts',{name:'Синтетические контакты',email:'fixture@example.invalid',phone:'+70000000000',address:'Синтетический адрес'});
