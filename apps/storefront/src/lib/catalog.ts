@@ -8,7 +8,7 @@ export function record(value:unknown):Record<string,unknown>{if(!value||typeof v
 function str(v:unknown,max:number,required=false):string{if(v===null||v===undefined){if(!required)return '';throw new Error('Invalid text')}if(typeof v!=='string'||v.length>max||(required&&!v.trim()))throw new Error('Invalid text');return v}
 function positive(v:unknown):number|null{return typeof v==='number'&&Number.isSafeInteger(v)&&v>0?v:null}
 export function minor(v:unknown):number|null{
-  if(typeof v!=='string'||v.length>19||! /^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$/.test(v))return null;
+  if(typeof v!=='string'||v.length>19||! /^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$(?![\s\S])/.test(v))return null;
   const [whole,fraction='']=v.split('.'),n=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
   return n<=BigInt(Number.MAX_SAFE_INTEGER)?Number(n):null;
 }
@@ -34,7 +34,7 @@ export function product(value:unknown):Product{
 }
 export function formatRub(n:number):string{
   const amount=BigInt(n),whole=(amount/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' '),fraction=amount%100n;
-  return whole+(fraction?', '+String(fraction).padStart(2,'0'):'') .replace(', ',',')+' ₽';
+  return whole+(fraction?','+String(fraction).padStart(2,'0'):'')+' ₽';
 }
 export function priceLabel(p:Product):string{
   if(!p.prices.length)return 'Цена уточняется';

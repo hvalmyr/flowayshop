@@ -75,6 +75,9 @@ export function catalogGate(products: boolean, detail: boolean) {
       void catalogReadCurrent(db,version).then(current=>{
         if(res.destroyed||res.headersSent)return;
         if(!current){res.status(503);sendJson({message:'Catalog temporarily unavailable'});return;}
+        // Public read epoch, not an authorization credential. Allows the BFF to
+        // reject mixed category/product pages and multi-page sitemap snapshots.
+        res.setHeader('X-Floway-Catalog-Version',version);
         sendJson(body);
       }).catch(()=>{
         if(!res.destroyed&&!res.headersSent){res.status(503);sendJson({message:'Catalog temporarily unavailable'});}

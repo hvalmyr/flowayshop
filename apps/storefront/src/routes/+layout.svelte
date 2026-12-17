@@ -1,7 +1,16 @@
 <script lang="ts">
   import '../app.css';
-  let { children } = $props();
+  import { page } from '$app/state';
+  import type { LayoutData } from './$types';
+  import { canonicalPath } from '$lib/seo';
+  let { children, data }: {children:import('svelte').Snippet;data:LayoutData} = $props();
+  let canonical=$derived(data.siteOrigin&&page.status===200?new URL(canonicalPath(page.url),data.siteOrigin).href:null);
+  let indexable=$derived(data.indexable&&page.status===200&&!page.url.searchParams.has('q'));
 </script>
+<svelte:head>
+  <meta name="robots" content={indexable?'index,follow':'noindex,nofollow'}/>
+  {#if canonical}<link rel="canonical" href={canonical}/>{/if}
+</svelte:head>
 <a class="skip action" href="#content">Перейти к содержанию</a>
 <header class="shell">
   <a class="brand" href="/" aria-label="Фловей — главная">ФЛОВЕЙ<span>.</span></a>
