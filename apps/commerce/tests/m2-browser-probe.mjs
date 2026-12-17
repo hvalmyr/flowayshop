@@ -111,6 +111,7 @@ try{
    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
    await waitFor('document.activeElement===document.querySelector("dialog button[aria-label=\\\'Закрыть фото\\\']")');
    await waitFor('document.querySelector("dialog img")?.naturalWidth>0 && document.querySelector("dialog img").getAttribute("src").includes("?retry=1")');
+   await screenshot('final-modal-retry-focus-'+status);
    if(status===404){
      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
    }else await evaluate('document.querySelector("dialog button[aria-label=\'Закрыть фото\']").click()');

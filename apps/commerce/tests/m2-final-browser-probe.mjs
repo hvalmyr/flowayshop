@@ -34,23 +34,24 @@ export async function checkFinalBrowser({origin,cat,setOutage}){
   const base='/catalog?category='+cat;
   await go(base+'&ci-zoom=1');const baseline=await metrics();
   assert.ok(baseline.width>=1200&&baseline.width<=1300);assert.equal(baseline.scale,1);
-  await screenshot('final-catalog-page-1');
-  await go(base+'&page=2');await screenshot('final-catalog-page-2');
-  await go(base+'&page=5');await screenshot('final-catalog-last-page');
+  await screenshot('final-catalog-page-1');await evaluate('document.querySelector(".pages").scrollIntoView({block:"center"})');await screenshot('final-pagination-controls-first');
+  await go(base+'&page=2');await screenshot('final-catalog-page-2');await evaluate('document.querySelector(".pages").scrollIntoView({block:"center"})');await screenshot('final-pagination-controls-middle');
+  await go(base+'&page=5');await screenshot('final-catalog-last-page');await evaluate('document.querySelector(".pages").scrollIntoView({block:"center"})');await screenshot('final-pagination-controls-last');
   await go(base+'&page=6',404);await screenshot('final-catalog-beyond-last-404');
   for(const z of [2,4]){
    await go(base+'&ci-zoom='+z);
    await waitFor('Math.abs(devicePixelRatio/'+baseline.dpr+'-'+z+')<0.05 && innerWidth<='+Math.ceil(baseline.width/z+2));
    const actual=await metrics();assert.equal(actual.scale,1);assert.equal(actual.outer,baseline.outer);
    assert.ok(Math.abs(actual.width*z-baseline.width)<=z*3,JSON.stringify({baseline,actual}));
-   await reflow();await screenshot('final-catalog-zoom-'+(z*100));
+   await reflow();await screenshot('final-catalog-zoom-'+(z*100));await evaluate('document.querySelector("main h1").scrollIntoView({block:"start"})');await screenshot('final-catalog-content-zoom-'+(z*100));
    console.log('PASS native browser tab zoom',JSON.stringify({factor:z,baseline,actual,mechanism:'chrome.tabs.setZoom'}));
   }
   setOutage(true);
   await go(base+'&ci-zoom=4&failure=1',503);await waitFor('document.querySelector("main button")?.textContent.includes("Повторить запрос")');
-  await reflow();await screenshot('final-http-503-zoom-400');
+  await reflow();await screenshot('final-http-503-zoom-400');await evaluate('document.querySelector("main h1").scrollIntoView({block:"start"})');await screenshot('final-http-503-heading-zoom-400');
   // Traverse actual tab order from the document; do not programmatically focus retry.
-  for(let i=0;i<20;i++){await key('Tab','Tab',9);if(await evaluate('document.activeElement===document.querySelector("main button")'))break}
+  const order=[];for(let i=0;i<20;i++){await key('Tab','Tab',9);order.push(await evaluate('document.activeElement.textContent.trim()'));if(await evaluate('document.activeElement===document.querySelector("main button")'))break}
+  assert.ok(order.includes('Контакты')&&order.at(-1)==='Повторить запрос',JSON.stringify(order));console.log('PASS HTTP 503 keyboard tab order',JSON.stringify(order));
   assert.ok(await evaluate('document.activeElement===document.querySelector("main button") && document.activeElement.matches(":focus-visible") && getComputedStyle(document.activeElement).outlineStyle!=="none"'));
   await screenshot('final-http-503-retry-focus');
   setOutage(false);statuses.length=0;
