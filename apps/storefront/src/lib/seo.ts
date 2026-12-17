@@ -1,4 +1,4 @@
-export function canonicalPath(url:URL):string{
+export function canonicalPath(url:{pathname:string;searchParams:{get(name:string):string|null}}):string{
   if(url.pathname!=='/catalog')return url.pathname;
   const p=new URLSearchParams(),category=url.searchParams.get('category'),page=url.searchParams.get('page');
   if(category&&/^pcat_[A-Za-z0-9]{1,100}$/.test(category))p.set('category',category);
