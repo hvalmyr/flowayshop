@@ -42,7 +42,7 @@ export async function updateGallery(req:MedusaRequest,res:MedusaResponse){
   const expectedVersion=req.headers['x-floway-catalog-version'];
   const requestKey=req.headers['x-floway-request-key'];
   if(!validCatalogVersion(expectedVersion)||!validRequestKey(requestKey)){res.status(400).json({message:'Catalog version and request key required'});return;}
-  const db=flowayDb(req.scope),owner=actor(req),receipt=catalogRequest(requestKey,'/floway/staff/assets/product/'+id,expectedVersion,{ids});
+  const db=flowayDb(req.scope),owner=actor(req),receipt=catalogRequest(requestKey,'/floway/staff/assets/product/'+id,expectedVersion,req.body);
   try{await replaceAssets(db,id,ids,owner,expectedVersion,receipt,async()=>{
     const found=await query.graph({entity:'product',fields:['id','status','metadata'],filters:{id}});
     const product=found.data[0] as {id?:string;status?:string;metadata?:Record<string,unknown>}|undefined;

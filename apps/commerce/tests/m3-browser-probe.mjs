@@ -17,7 +17,7 @@ const browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-u
 let ws,startError,passMessage;
 browser.once('error',error=>{startError=error});
 const origin='http://127.0.0.1:9000',title='Админ CI '+randomUUID().slice(0,8),catName='Категория '+title,childName='Подкатегория '+title;
-const password=process.env.FLOWAY_TEST_PASSWORD,ownerCode=process.env.FLOWAY_M3_OWNER_CODE,readerCode=process.env.FLOWAY_M3_READER_CODE,ownerCodes=JSON.parse(process.env.FLOWAY_M3_OWNER_CODES),otherCode=process.env.FLOWAY_M3_OTHER_CODE;
+const password=process.env.FLOWAY_TEST_PASSWORD,ownerCode=process.env.FLOWAY_M3_OWNER_CODE,readerCode=process.env.FLOWAY_M3_READER_CODE,ownerCodes=JSON.parse(process.env.FLOWAY_M3_OWNER_CODES),otherCode=process.env.FLOWAY_M3_OTHER_CODE,otherCodes=JSON.parse(process.env.FLOWAY_M3_OTHER_CODES||'[]');
 const recoveryFixture=process.env.FLOWAY_M3_RECOVERY?JSON.parse(process.env.FLOWAY_M3_RECOVERY):null;
 const testToken=process.env.FLOWAY_M3_TEST_TOKEN,otherToken=process.env.FLOWAY_M3_OTHER_TOKEN;
 const db=new pg.Client({connectionString:process.env.DATABASE_URL});let dbConnected=false;
@@ -36,7 +36,7 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json(),tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null;
+ const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null,collideKey=false,collision=null,invalidRead=false,holdWrite=null;
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method))},25000);const done=(fn,value)=>{clearTimeout(timeout);pending.delete(id);fn(value)};pending.set(id,{resolve:v=>done(resolve,v),reject:e=>done(reject,e)});try{ws.send(JSON.stringify({id,method,params}))}catch(e){done(reject,e)}})}
  ws.addEventListener('close',()=>{for(const p of pending.values())p.reject(Error('CDP connection closed'))});
  ws.addEventListener('message',e=>{
@@ -54,11 +54,29 @@ try{
      else if(dropBefore&&req.url===origin+dropBefore&&req.method==='POST'){
        const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));captured={path:dropBefore,key:headers['x-floway-request-key'],version:headers['x-floway-catalog-version'],body:JSON.parse(req.postData)};dropBefore=null;action=send('Fetch.failRequest',{requestId:id,errorReason:'ConnectionReset'});
      }
-     else if(forceDuplicate&&req.url===origin+'/admin/products'&&req.method==='POST'&&m.params.responseStatusCode===undefined){
-       const body=JSON.parse(req.postData);body.handle=process.env.FLOWAY_M3_DUP_HANDLE;
+     else if(invalidRead&&req.url.startsWith(origin+'/admin/products?')){
+       invalidRead=false;const headers=Object.entries(req.headers).filter(([k])=>k.toLowerCase()!=='authorization').map(([name,value])=>({name,value}));headers.push({name:'Authorization',value:'Bearer invalid-session'});action=send('Fetch.continueRequest',{requestId:id,headers});
+     }else if(collideKey&&req.url===origin+'/admin/product-categories'&&req.method==='POST'&&m.params.responseStatusCode===undefined){
+       const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));
+       const body=JSON.parse(req.postData);
+       collision={path:'/admin/product-categories',key:headers['x-floway-request-key'],version:headers['x-floway-catalog-version'],body};
+       // The browser's B is paused BEFORE entry. Real native A uses the same
+       // actor/key/epoch with different payload. B then goes unchanged to server.
+       action=(async()=>{
+         const aBody={...body,name:'Collision A '+title,handle:'collision-a-'+randomUUID()};
+         const a=await native(collision.path,{method:'POST',body:aBody,headers:{'x-floway-catalog-version':collision.version,'x-floway-request-key':collision.key}});
+         collision.a=a.product_category;await receiptState(collision,'success');
+         await send('Fetch.continueRequest',{requestId:id});
+       })();
+     }else if(collideKey&&req.url===origin+'/admin/product-categories'&&req.method==='POST'&&m.params.responseStatusCode!==undefined){
+       collision.status=m.params.responseStatusCode;collideKey=false;action=send('Fetch.continueResponse',{requestId:id});
+     }else if(holdWrite&&req.url===origin+holdWrite&&req.method==='POST'&&m.params.responseStatusCode===undefined){
+       holdWrite=null;action=(async()=>{await sleep(600);await send('Fetch.continueRequest',{requestId:id})})();
+     }else if(forceDuplicate&&req.url===origin+'/admin/products'&&req.method==='POST'&&m.params.responseStatusCode===undefined){
+       const body=JSON.parse(req.postData);assert.equal(body.handle,process.env.FLOWAY_M3_DUP_HANDLE);
        const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));
        uncertain={path:'/admin/products',key:headers['x-floway-request-key'],version:headers['x-floway-catalog-version'],body};
-       action=send('Fetch.continueRequest',{requestId:id,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
+       action=send('Fetch.continueRequest',{requestId:id});
      }else if(forceDuplicate&&req.url===origin+'/admin/products'&&m.params.responseStatusCode!==undefined){
        uncertain.status=m.params.responseStatusCode;forceDuplicate=false;action=send('Fetch.continueResponse',{requestId:id});
      }
@@ -87,6 +105,7 @@ try{
  async function noOverflow(){assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true);assert.equal(await evaluate('document.documentElement.lang'),'ru')}
  async function allWidths(prefix,scrollSelector){for(const width of [320,390,768,1440]){await viewport(width);await evaluate(scrollSelector?'document.querySelector('+JSON.stringify(scrollSelector)+').scrollIntoView({block:"start"})':'window.scrollTo(0,0)');await noOverflow();await screenshot(prefix+'-'+width)}}
  async function signIn(email,code){
+   assert.ok(code,'Unused synthetic recovery code required');
    await fill('#email',email);await fill('#password',password);await click('#login-submit');
    await waitFor('!!document.querySelector("#mfa-code")');await fill('#mfa-method','recovery_code');await fill('#mfa-code',code);await click('#mfa-submit');
    await waitFor('!!document.querySelector("#nav-products") && document.querySelector("h1")?.textContent==="Товары"');await waitIdle();
@@ -112,7 +131,37 @@ try{
  async function startLoss(path){lossPath=path;loseReceipt=true;captured=null;await send('Fetch.enable',{patterns:[{urlPattern:origin+path,requestStage:'Response'},{urlPattern:origin+'/floway/staff/catalog/receipt',requestStage:'Request'}]})}
  async function lost(){await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(captured);assert.equal(captured.status,200);return captured}
  async function replayNative(record,result){const r=await native(record.path,{method:'POST',body:record.body,headers:{'x-floway-catalog-version':record.version,'x-floway-request-key':record.key},status:409});assert.equal(r.result,result);return r}
- async function conflict(name){await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle();await notice('Конфликт');if(name==='gallery')await waitFor('document.querySelectorAll("#conflict-panel img").length===4&&[...document.querySelectorAll("#conflict-panel img")].every(i=>i.naturalWidth>0)');await screenshot('write-conflict-'+name+'-1440');await click('#apply-conflict');await notice('Изменения перенесены')}
+ async function reloadAsOwner(){
+   const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
+ }
+ async function resumeDraft(){await click('#resume-draft');await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle()}
+ async function conflict(name){
+   await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle();await notice('Конфликт');
+   if(name==='gallery')await waitFor('document.querySelectorAll("#conflict-panel img").length===4&&[...document.querySelectorAll("#conflict-panel img")].every(i=>i.naturalWidth>0)');
+   await screenshot('write-conflict-'+name+'-1440');
+   if(name==='category-create'){
+     // Terminal not_applied -> separate encrypted proposal, durable on reload.
+     await reloadAsOwner();assert.equal(await evaluate('!!document.querySelector("#resume-draft")&&!document.querySelector("#retry-operation")'),true);
+     await resumeDraft();assert.ok((await evaluate('document.querySelector("#conflict-panel").textContent')).includes(catName));await screenshot('draft-reload-before-apply-1440');
+   }
+   await click('#apply-conflict');await notice('Изменения перенесены');
+   if(name==='category-create'){
+     assert.equal(await evaluate('document.querySelector("#category-name").value'),catName);
+     await reloadAsOwner();await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
+     assert.equal(await evaluate('document.querySelector("#category-name").value'),catName);await screenshot('draft-reload-after-apply-1440');
+     // Search/list refresh and a different editor must not overwrite this proposal.
+     await search('Not matching '+title);await click('#refresh-products');await waitIdle();await click('#new-product');await waitIdle();
+     assert.equal(await evaluate('!!document.querySelector("#resume-draft")'),true);await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
+     // A real HTTP 401 on the next read, followed by another actor and original MFA.
+     invalidRead=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products?*',requestStage:'Request'}]});
+     await click('#nav-products');await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');await send('Fetch.disable');
+     await signIn('second-owner@example.invalid',otherCode);assert.equal(await evaluate('!document.querySelector("#resume-draft")'),true);
+     await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
+     await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
+     assert.equal(await evaluate('document.querySelector("#category-name").value'),catName);await screenshot('draft-relogin-1440');
+     assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',[catName])).rows[0].n,0);
+   }
+ }
  await send('Page.enable');await send('Runtime.enable');await send('DOM.enable');await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
  await viewport(390);await send('Page.navigate',{url:origin+'/floway/catalog-admin'});await waitFor('!!document.querySelector("#email")');await screenshot('login-390');
  if(recoveryFixture){
@@ -120,10 +169,20 @@ try{
    // session; it contains no token, MFA secret or plaintext draft.
    await evaluate('(()=>{for(const [k,v] of Object.entries('+JSON.stringify(recoveryFixture.envelope)+'))sessionStorage.setItem(k,v);return true})()');
    await signIn('staff@example.invalid',ownerCode);await waitFor('!!document.querySelector("#retry-operation")');
+   const migrated=await evaluate('Object.fromEntries(Object.entries(sessionStorage))');
+   const envelopeKey=Object.keys(recoveryFixture.envelope).find(k=>k.startsWith('floway.catalog.outbox.v1:'));
+   assert.ok(envelopeKey&&migrated[envelopeKey]!==recoveryFixture.envelope[envelopeKey],'Old encrypted envelope rewrapped after recovery-secret rotation');
    const before=await receiptState(recoveryFixture.record,'reconciled');assert.ok(before);
    const n=()=>db.query('select count(*)::int as n from product where handle=$1 and deleted_at is null',[recoveryFixture.record.body.handle]);
    assert.equal((await n()).rows[0].n,1);await click('#retry-operation');await notice('Сверка завершена. Итог записи не определён');
    assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal((await n()).rows[0].n,1);await screenshot('reconciled-recovery-390');
+   assert.equal(await evaluate('!!document.querySelector("#resume-draft")'),true);
+   await reloadAsOwner();await resumeDraft();
+   assert.ok((await evaluate('document.querySelector("#conflict-panel").textContent')).includes('Native duplicate handle'));
+   await screenshot('reconciled-draft-reload-390');await click('#apply-conflict');await notice('Изменения перенесены');
+   assert.ok((await evaluate('document.querySelector("#product-title").value')).startsWith('Native duplicate handle'));
+   assert.equal((await n()).rows[0].n,1);
+   await click('#discard-draft');await notice('Черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")'),true);
    await click('#nav-categories');await waitIdle();await click('#new-category');await fill('#category-name','After reconciliation '+title);await click('#save-category');await notice('Категория сохранена');
    assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',['After reconciliation '+title])).rows[0].n,1);
    passMessage='PASS Chromium reconciled receipt, no replay, subsequent valid mutation';
@@ -160,10 +219,26 @@ try{
  assert.equal((await db.query("select count(*)::int as n from floway_core.audit where change->>'requestKey'=$1",[retryRecord.key])).rows[0].n,0);
  await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');await receiptState(retryRecord,'success');
  assert.equal((await db.query('select count(*)::int as n from product_category where handle=$1 and deleted_at is null',[retryRecord.body.handle])).rows[0].n,1);await click('#nav-categories');await waitIdle();
+ // Browser B collides against previously executed A, with real HTTP 409.
+ await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await fill('#category-name','Collision B '+title);
+ collideKey=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/product-categories',requestStage:'Request'},{urlPattern:origin+'/admin/product-categories',requestStage:'Response'}]});
+ await click('#save-category');await notice('request_key_conflict');assert.equal(collision.status,409);
+ assert.equal(await evaluate('!!document.querySelector("#retry-operation") && !!document.querySelector("#resolve-key-conflict")'),true);
+ assert.equal(await evaluate('document.querySelector("#category-name").value'),'Collision B '+title);
+ assert.equal((await db.query('select count(*)::int as n from product_category where handle=$1 and deleted_at is null',[collision.body.handle])).rows[0].n,0);
+ assert.equal((await db.query('select name from product_category where id=$1',[collision.a.id])).rows[0].name,collision.a.name);
+ await screenshot('request-key-conflict-1440');await send('Fetch.disable');await click('#retry-operation');await notice('request_key_conflict');
+ await click('#resolve-key-conflict');await notice('Конфликт ключа: запись не повторялась');await click('#apply-conflict');await notice('Изменения перенесены');assert.equal(await evaluate('document.querySelector("#category-name").value'),'Collision B '+title);
+ await click('#discard-draft');await notice('Черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")&&!document.querySelector("#retry-operation")'),true);
+ await click('#nav-categories');await waitIdle();
  const categoryId=await evaluate('[...document.querySelectorAll("[data-category-id]")].find(n=>n.textContent==='+JSON.stringify(catName)+')?.dataset.categoryId');assert.ok(categoryId);
  await click('#new-category');await waitFor('!!document.querySelector("#category-parent")');await fill('#category-name',childName);await fill('#category-parent',categoryId);await fill('#category-rank','2');await tick('#category-active');await click('#save-category');await notice('Категория сохранена');
  await fill('#category-name',childName+' изменена');await fill('#category-rank','1');
- await otherWrite('/admin/product-categories/'+categoryId,{rank:3});await click('#save-category');await conflict('category-edit');assert.equal(await evaluate('document.querySelector("#category-name").value'),childName+' изменена');await click('#save-category');await notice('Категория сохранена');await screenshot('category-edit-1440');
+ await otherWrite('/admin/product-categories/'+categoryId,{rank:3});await click('#save-category');await conflict('category-edit');assert.equal(await evaluate('document.querySelector("#category-name").value'),childName+' изменена');holdWrite='/admin/product-categories/'+(await db.query('select id from product_category where name=$1 and deleted_at is null',[childName])).rows[0].id;
+ await send('Fetch.enable',{patterns:[{urlPattern:origin+holdWrite,requestStage:'Request'}]});
+ await evaluate('document.querySelector("#category-name").focus()');await click('#save-category');
+ await waitFor('document.querySelector("#main").inert');await send('Input.insertText',{text:'NOT DURING SAVE'});
+ await notice('Категория сохранена');await send('Fetch.disable');assert.equal(await evaluate('document.querySelector("#category-name").value'),childName+' изменена');await screenshot('category-edit-1440');
  await click('#remove-category');await notice('Категория удалена');assert.equal(await evaluate('![...document.querySelectorAll("[data-category-id]")].some(n=>n.textContent==='+JSON.stringify(childName+' изменена')+')'),true);
  // Draft creation and exact price input.
  await click('#nav-products');await waitIdle();await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();
@@ -177,9 +252,9 @@ try{
  // mocked 401. The encrypted outbox survives logout, actor change and reload.
  invalidReceipt=true;await click('#retry-operation');await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');await send('Fetch.disable');
  const envelope=await evaluate('JSON.stringify(sessionStorage)');assert.ok(envelope.includes('ciphertext'));assert.ok(!envelope.includes(productLoss.body.handle)&&!envelope.includes(password)&&!envelope.includes(testToken));
- await signIn('second-owner@example.invalid',otherCode);assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal(await countProduct(),1);
+ await signIn('second-owner@example.invalid',otherCodes.shift());assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal(await countProduct(),1);
  await click('#account button');await waitFor('!!document.querySelector("#email")');const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');
- await signIn('staff@example.invalid',ownerCodes[0]);await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
+ await signIn('staff@example.invalid',ownerCodes.shift());await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
  await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');
  await search(title);const source=await productId(title);await store(source,404);await openProduct(title);
  await click('#publish-product');await notice('ready main photo');await screenshot('publish-refused-1440');
@@ -221,9 +296,12 @@ try{
  await allWidths('reader-product');
  await click('#nav-categories');await waitIdle();assert.equal(await evaluate('!document.querySelector("#new-category")'),true);await byText('[data-category-id]',catName);await waitFor('!!document.querySelector("#category-name")');assert.equal(await evaluate('document.querySelector("#category-name").disabled&&!document.querySelector("#remove-category")'),true);await screenshot('reader-category-1440');
  assert.ok(dialogs>=4,'Deliberate publish/remove confirmations');
- await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes[1]);
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
  await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();await fill('#product-title','Native duplicate handle '+title);await fill('#product-channel',channel);
  assert.ok(process.env.FLOWAY_M3_DUP_HANDLE);forceDuplicate=true;
+ // Simulate the extremely rare generated handle collision, not a tampered
+ // request: original UI intent, outbox, wire body and server receipt agree.
+ await evaluate('(()=>{const original=crypto.randomUUID.bind(crypto);crypto.randomUUID=()=>{crypto.randomUUID=original;return '+JSON.stringify(process.env.FLOWAY_M3_DUP_HANDLE.slice('floway-'.length))+'};return true})()');
  await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products',requestStage:'Request'},{urlPattern:origin+'/admin/products',requestStage:'Response'}]});
  await click('#save-product');await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(uncertain);
  assert.ok([400,409,422].includes(uncertain.status));await receiptState(uncertain,'failed_or_unknown');

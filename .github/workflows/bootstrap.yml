@@ -194,6 +194,7 @@ jobs:
           npm exec -- medusa user -e recovery@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e second-owner@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e settings-matrix@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e stale-owner@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa exec ./src/scripts/seed-staff-fixture.ts
           for port in 9000 9001; do
             if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then echo 'Unexpected previous Commerce server'; exit 1; fi
@@ -229,6 +230,12 @@ jobs:
             if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then exit 1; fi
           done
           node tests/catalog-recovery-offline.mjs
+          # Rotate the dedicated recovery derivation key, preserving the old
+          # legacy COOKIE_SECRET only in the bounded operator key ring. The
+          # restarted real browser must decrypt and rewrap the old outbox.
+          export FLOWAY_CATALOG_RECOVERY_SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$FLOWAY_CATALOG_RECOVERY_SECRET"
+          export FLOWAY_CATALOG_RECOVERY_PREVIOUS_SECRETS="$(node -p 'JSON.stringify([process.env.COOKIE_SECRET])')"
           setsid ./node_modules/.bin/medusa develop --port 9000 >/tmp/floway-recovered-a.log 2>&1 &
           a=$!
           setsid ./node_modules/.bin/medusa develop --port 9001 >/tmp/floway-recovered-b.log 2>&1 &

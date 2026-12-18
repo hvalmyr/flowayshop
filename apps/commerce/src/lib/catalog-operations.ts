@@ -1,7 +1,9 @@
 import type {MedusaRequest,MedusaResponse,AuthenticatedMedusaRequest} from '@medusajs/framework/http';
 import {ContainerRegistrationKeys} from '@medusajs/framework/utils';
 import {createProductsWorkflow,deleteProductCategoriesWorkflow} from '@medusajs/medusa/core-flows';
-import {randomUUID,createHmac} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
+import {catalogRecoveryKeys} from './catalog-recovery-keys';
+import {permitted} from './staff-policy';
 import {flowayDb,rows} from './floway-db';
 import {beginNativeMutation,finishNativeMutation,previousCatalogRequest,recoverCatalogRequest} from './catalog-boundary';
 import type {NativeMutation} from './catalog-boundary';
@@ -25,16 +27,18 @@ export async function catalogSession(req:MedusaRequest,res:MedusaResponse){
   // The local browser may keep an encrypted catalog draft, not credentials.
   // Only a completed MFA challenge for this actor can obtain its decryption key.
   if(record.role==='owner'){
-    const secret=process.env.COOKIE_SECRET;
-    if(!secret||secret.length<32){res.status(503).json({message:'Recovery unavailable'});return;}
-    res.json({role:record.role,actor:id,recoveryKey:createHmac('sha256',secret).update('floway/catalog-recovery/v1:'+id).digest('base64')});return;
+    const keys=catalogRecoveryKeys(id,process.env);
+    if(!keys){res.status(503).json({message:'Recovery unavailable'});return;}
+    res.setHeader('Cache-Control','no-store');
+    res.json({role:record.role,actor:id,recoveryKey:keys[0],previousRecoveryKeys:keys.slice(1)});return;
   }
   res.json({role:record.role,actor:id});
 }
 export async function catalogReceipt(req:MedusaRequest,res:MedusaResponse){
   const body=obj(req.body);
-  if(!req.is('application/json')||!body||body.actor!==actor(req)||!validRequestKey(body.key)||!validCatalogVersion(body.version)||typeof body.seal!=='boolean'||Object.keys(body).length!==4){res.status(400).json({message:'Invalid recovery request'});return;}
-  res.json(await recoverCatalogRequest(flowayDb(req.scope),actor(req),body.key,body.version,body.seal));
+  if(!req.is('application/json')||!body||body.actor!==actor(req)||!validRequestKey(body.key)||!validCatalogVersion(body.version)||typeof body.seal!=='boolean'||typeof body.path!=='string'||!permitted('owner','POST',body.path)||!/^\/(?:admin\/(?:products|product-categories)(?:\/(?:prod|pcat)_[A-Za-z0-9]+)?|floway\/staff\/(?:catalog\/(?:products\/prod_[A-Za-z0-9]+\/duplicate|categories\/pcat_[A-Za-z0-9]+\/remove)|assets\/product\/prod_[A-Za-z0-9]+))$/.test(body.path)||!obj(body.payload)||Object.keys(body).length!==6){res.status(400).json({message:'Invalid recovery request'});return;}
+  const result=await recoverCatalogRequest(flowayDb(req.scope),actor(req),catalogRequest(body.key,body.path,body.version,body.payload),body.version,body.seal);
+  res.status('code' in result?409:200).json(result);
 }
 // Explicit custom operations use the same durable marker, audit and
 // request receipt as native POST, with no silent retry or rollback guess.

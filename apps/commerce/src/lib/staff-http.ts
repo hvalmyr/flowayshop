@@ -88,7 +88,7 @@ export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,n
     res.status(400).json({message:'Catalog version and request key required'});return;
   }
   const receipt=catalog&&validCatalogVersion(expectedVersion)&&validRequestKey(requestKey)
-    ?catalogRequest(requestKey,path,expectedVersion,req.validatedBody):undefined;
+    ?catalogRequest(requestKey,path,expectedVersion,req.body):undefined;
   let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true,expectedVersion,receipt);
   // A stale conditional edit must never be silently replayed against a new
   // version. Non-catalog M1 setup calls retain prior behavior.

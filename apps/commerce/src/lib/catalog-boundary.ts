@@ -2,13 +2,13 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import type {Database} from './floway-db';
 import {rows} from './floway-db';
-import type {CatalogRequest} from './catalog-request';
+import {matchesRequestHash,type CatalogRequest} from './catalog-request';
 export type NativeMutation={id:string;guarded:boolean};
-type RequestRecord={entity:string;result:string;hash:string};
+type RequestRecord={entity:string;result:string;hash:string;action:string};
 export async function previousCatalogRequest(db:Database,actor:string,request:CatalogRequest){
-  const [record]=await rows<RequestRecord>(db,"select entity,result,change->>'requestHash' as hash from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+  const [record]=await rows<RequestRecord>(db,"select entity,result,action,change->>'requestHash' as hash from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
   if(!record)return null;
-  if(record.hash!==request.hash)return {code:'request_key_conflict'};
+  if(record.action==='catalog.request_abandon'||!matchesRequestHash(record.hash,request))return {code:'request_key_conflict'};
   // A replay never executes a workflow, even after offline reconciliation.
   return {code:'request_already_recorded',result:record.result,entity:record.entity};
 }
@@ -21,18 +21,21 @@ async function boundary(db:Database):Promise<Boundary>{
 }
 // Recovery is scoped to the authenticated actor. Lock the same fence as every
 // admitted native/gallery write so absence cannot race a delayed original request.
-export async function recoverCatalogRequest(db:Database,actor:string,key:string,expectedVersion:string,seal:boolean){
+export async function recoverCatalogRequest(db:Database,actor:string,request:CatalogRequest,expectedVersion:string,seal:boolean){
   return db.transaction(async trx=>{
     const gate=await boundary(trx);
-    const [record]=await rows<{entity:string;result:string}>(trx,"select entity,result from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,key]);
-    if(record)return {result:record.result,entity:record.entity};
+    const [record]=await rows<RequestRecord>(trx,"select entity,result,action,change->>'requestHash' as hash from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+    if(record){
+      if(!matchesRequestHash(record.hash,request))return {code:'request_key_conflict'};
+      return record.action==='catalog.request_abandon'?{result:'rolled_back',abandoned:true}:{result:record.result,entity:record.entity};
+    }
     if(BigInt(gate.version)>BigInt(expectedVersion))return {result:'not_applied'};
     if(gate.active||gate.version!==expectedVersion||!seal)return {result:'unrecorded'};
     // Explicit abandonment of an unrecorded request. Advance the monotonic
     // epoch and reserve the original key; a delayed request cannot now enter.
-    await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,'catalog','rolled_back',?::jsonb)",[randomUUID(),actor,'catalog.request_abandon',JSON.stringify({requestKey:key,requestHash:'abandoned',expectedVersion})]);
+    await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,'catalog','rolled_back',?::jsonb)",[randomUUID(),actor,'catalog.request_abandon',JSON.stringify({...requestAudit(request),expectedVersion})]);
     await trx.raw('update floway_core.catalog_boundary set version=version+1 where id=1');
-    return {result:'rolled_back'};
+    return {result:'rolled_back',abandoned:true};
   });
 }
 // Persist a pending record before native mutation. If the process crashes or the
