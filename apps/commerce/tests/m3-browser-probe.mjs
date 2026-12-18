@@ -4,7 +4,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {mkdtemp,readFile,rm,writeFile,mkdir,readdir,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import sharp from 'sharp';
 import pg from 'pg';
@@ -107,6 +107,12 @@ try{
  async function allWidths(prefix,scrollSelector){for(const width of [320,390,768,1440]){await viewport(width);await evaluate(scrollSelector?'document.querySelector('+JSON.stringify(scrollSelector)+').scrollIntoView({block:"start"})':'window.scrollTo(0,0)');await noOverflow();await screenshot(prefix+'-'+width)}}
  let lastTotpStep=-1;
  async function signIn(email,code){
+   // Reload/re-authentication scenarios must respect the real five-logins
+   // per minute actor limit. Read (never modify) persisted rate buckets and
+   // wait for their actual expiry; no bypass or relaxed production settings.
+   const digest=v=>createHash('sha256').update(v).digest('hex');
+   const {rows:[bucket]}=await db.query("select coalesce(max(ceil(extract(epoch from (window_start+interval '1 minute'-clock_timestamp()))*1000)),0)::int as delay from floway_core.rate_bucket where (bucket=$1 and count>=5) or (bucket=$2 and count>=120)",[digest('staff-login:'+email),digest('staff-login:global')]);
+   if(bucket.delay>0){assert.ok(bucket.delay<=60000,'Bounded native login wait');console.log('Respect native staff-login rate-limit window before browser reauthentication');await sleep(bucket.delay+350)}
    let method='recovery_code';
    if(!code&&email==='staff@example.invalid'&&process.env.FLOWAY_M3_OWNER_TOTP){
      method='totp';
