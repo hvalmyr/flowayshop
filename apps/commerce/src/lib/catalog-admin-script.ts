@@ -252,7 +252,15 @@ async function productView(id){
      if(owner()){
        const controls=el('div',undefined,'actions');
        const clean=()=>{if(formDirty||galleryDirty||pendingUpload)throw Error('Сначала сохраните изменения карточки и фотографий')};
-       if(product.status==='draft')controls.append(button('Опубликовать',async()=>{clean();if(!confirm('Опубликовать товар и включить видимость?'))return;await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}});await productView(id);say('Товар опубликован.')},'primary','publish-product'));
+       // A proven pre-workflow refusal still advances the catalog epoch. This action
+       // has no unsaved form/gallery edits (clean), so reread rather than silently
+       // retrying a mutation or issuing a new key against an obsolete snapshot.
+       if(product.status==='draft')controls.append(button('Опубликовать',async()=>{
+         clean();if(!confirm('Опубликовать товар и включить видимость?'))return;
+         try{await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}})}
+         catch(e){if(e instanceof HttpError&&[400,409].includes(e.status)&&!pendingRequest)await productView(id);throw e}
+         await productView(id);say('Товар опубликован.');
+       },'primary','publish-product'));
        else{
          controls.append(button(product.metadata?.floway_visible===true?'Выключить видимость':'Включить видимость',async()=>{clean();await mutate('/admin/products/'+id,{metadata:{floway_visible:product.metadata?.floway_visible!==true}});await productView(id);say('Видимость изменена.')},'','toggle-product'));
          controls.append(button('Снять с публикации',async()=>{clean();if(!confirm('Перевести товар в черновик?'))return;await mutate('/admin/products/'+id,{status:'draft',metadata:{floway_visible:false}});await productView(id);say('Товар снят с публикации.')},'','unpublish-product'));

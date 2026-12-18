@@ -48,7 +48,7 @@ try{
    }
  });
  async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,'Browser evaluation failed: '+(r.exceptionDetails?.text??''));return r.result.value}
- async function waitFor(expression,ms=20000){const limit=Date.now()+ms;while(Date.now()<limit){try{if(await evaluate(expression))return}catch{}await sleep(100)}throw Error('Browser condition timed out: '+expression)}
+ async function waitFor(expression,ms=20000){const limit=Date.now()+ms;while(Date.now()<limit){try{if(await evaluate(expression))return}catch{}await sleep(100)}const state=await evaluate('({view:document.querySelector("h1")?.textContent||"",notice:document.querySelector("#notice")?.textContent||"",busy:document.querySelector("#main")?.getAttribute("aria-busy"),saveGallery:document.querySelector("#save-gallery")?.disabled})').catch(()=>null);throw Error('Browser condition timed out: '+expression+' state='+JSON.stringify(state))}
  async function waitIdle(){await waitFor('!document.querySelector("#main[aria-busy=true]")',45000)}
  async function viewport(width){await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})}
  async function screenshot(name){await sleep(100);const r=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(out,name+'.png'),Buffer.from(r.data,'base64'))}
