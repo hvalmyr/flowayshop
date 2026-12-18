@@ -79,10 +79,16 @@ async function compareDraft(d){
  p.append(el('p','Каталог перечитан. Сравните текущие данные с вашими изменениями. Запись не повторялась.'));
  const current=values();
  for(const [k,v] of Object.entries(d.fields)){
-   const n=document.getElementById(k),label=n?.closest('label')?.textContent||k;
+   const n=document.getElementById(k),l=n?.closest('label'),label=l?.querySelector('span')?.textContent||l?.firstChild?.textContent||k;
    p.append(el('p',label+': '+String(current[k]??'недоступно')+' → '+String(v),'conflict-values'));
  }
- if(d.gallery)p.append(el('p','Текущая галерея: '+savedPhotoIds.join(', ')+'\nВаш порядок: '+d.gallery.join(', '),'conflict-values'));
+ if(d.gallery){
+   for(const [caption,ids] of [['Текущие фотографии',savedPhotoIds],['Ваш порядок',d.gallery]]){
+     const group=el('div',undefined,'gallery');p.append(el('h3',caption),group);
+     if(!ids.length)group.append(el('p','Нет фотографий','muted'));
+     ids.forEach((photo,i)=>{const tile=el('div',undefined,'photo'),img=el('img');img.alt=i===0?'Основная фотография':'Фото '+(i+1);tile.append(img,el('p',img.alt,'muted'));group.append(tile);loadPreview(img,savedPhotoIds.includes(photo)?'/floway/staff/assets/product/'+d.id+'/'+photo+'/preview':'/floway/staff/assets/'+photo+'/preview')});
+   }
+ }
  const apply=button('Применить мои изменения',async()=>{
    for(const [k,v] of Object.entries(d.fields)){
      const n=document.getElementById(k);
@@ -366,6 +372,10 @@ async function productView(id){
    }
  }catch(e){p.replaceChildren(el('p','Не удалось загрузить карточку.','error'),button('Повторить',async()=>productView(id)));throw e}
 }
+function loadPreview(img,path){
+ const activeToken=token;
+ fetch(path,{headers:{Authorization:'Bearer '+activeToken},credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000)}).then(async r=>{if(!r.ok||r.headers.get('content-type')!=='image/webp')throw Error();const url=URL.createObjectURL(await r.blob());if(!img.isConnected||activeToken!==token){URL.revokeObjectURL(url);return}photoURLs.push(url);img.src=url}).catch(()=>{if(img.isConnected){img.replaceWith(el('p','Фото недоступно. Обновите карточку.','muted'))}});
+}
 function renderGallery(g,id){
  clearPhotos();g.replaceChildren(el('h2','Фотографии'));
  g.append(el('p','Первая фотография — основная. Только готовые обработанные изображения.','muted'));
@@ -373,8 +383,7 @@ function renderGallery(g,id){
  photoIds.forEach((photo,i)=>{
    const tile=el('div',undefined,'photo'),img=el('img');img.alt=i===0?'Основная фотография':'Фото '+(i+1);
    const path=savedPhotoIds.includes(photo)?'/floway/staff/assets/product/'+id+'/'+photo+'/preview':'/floway/staff/assets/'+photo+'/preview';
-   const activeToken=token;
-   fetch(path,{headers:{Authorization:'Bearer '+activeToken},credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000)}).then(async r=>{if(!r.ok||r.headers.get('content-type')!=='image/webp')throw Error();const url=URL.createObjectURL(await r.blob());if(!img.isConnected||activeToken!==token){URL.revokeObjectURL(url);return}photoURLs.push(url);img.src=url}).catch(()=>{if(img.isConnected){img.replaceWith(el('p','Фото недоступно. Обновите карточку.','muted'))}});
+   loadPreview(img,path);
    append(tile,img,el('p',i===0?'Основная':'Дополнительная '+i,'muted'));
    if(owner()){
      const a=el('div',undefined,'actions');

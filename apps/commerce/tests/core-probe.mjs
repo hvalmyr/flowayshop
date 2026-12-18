@@ -408,7 +408,8 @@ try{
    else await request(b,path,{token:reader});
    // A registered alternate method must not bypass staffBoundary or fall
    // through to a native write. 404/405 are acceptable route-level denials.
-   await denied('DELETE',path,staff,undefined,[403,404,405]);
+   const allowedMethods=new Set(matrixPaths.filter(x=>x[1]===path).map(x=>x[0]));
+   for(const method of ['GET','POST','PUT','PATCH','DELETE'])if(!allowedMethods.has(method))await denied(method,path,staff,['POST','PUT','PATCH'].includes(method)?{}:undefined,[403,404,405]);
  }
  for(const path of ['/admin/products/batch','/admin/products/import','/admin/products/'+product.id+'/variants','/admin/product-categories/'+root.id+'/products','/floway/staff/assets/'+upload.id+'/original'])await denied('POST',path,staff,{},[403,404,405]);
  await denied('GET',previewPath,secondOwner,undefined,[404]);
@@ -437,6 +438,21 @@ try{
  assert.equal((await request(b,receiptPath,{method:'POST',token:staff,body:{...p,seal:true}})).data.result,'rolled_back');
  const late=await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:epoch,requestKey:k,body:{title:'Late request must not execute'},expected:[409]});assert.equal(late.data.code,'request_key_conflict');
  assert.equal((await request(b,'/admin/products/'+product.id,{token:staff})).data.product.title,product.title);
+ // Native stale create/edit/gallery are non-mutating; each old operation is
+ // provably absent and a fresh user-confirmed request uses a current epoch.
+ const stale=(await request(a,matrixVersion,{token:staff})).data.version;
+ const beforeGallery=(await request(a,staffGalleryPath,{token:staff})).data.ids;
+ const beforeCategory=(await request(a,'/admin/product-categories/'+root.id,{token:staff})).data.product_category;
+ await request(b,'/admin/product-categories/'+root.id,{method:'POST',token:secondOwner,body:{rank:beforeCategory.rank}});
+ const writes=[['/admin/product-categories',{name:'Must not create '+suffix,handle:'stale-create-'+suffix}],['/admin/product-categories/'+root.id,{name:'Must not overwrite '+suffix}],[staffGalleryPath,{ids:[]}],['/admin/products/'+product.id,{title:'Must not overwrite '+suffix}]];
+ for(const [path,body] of writes){
+   const requestKey=randomUUID();await request(a,path,{method:'POST',token:staff,version:stale,requestKey,body,expected:[409]});
+   assert.equal((await request(b,receiptPath,{method:'POST',token:staff,body:{actor:firstSession.actor,key:requestKey,version:stale,seal:false}})).data.result,'not_applied');
+ }
+ assert.equal((await matrixDb.query('select count(*)::int as n from product_category where handle=$1 and deleted_at is null',['stale-create-'+suffix])).rows[0].n,0);
+ assert.equal((await request(b,'/admin/product-categories/'+root.id,{token:staff})).data.product_category.name,beforeCategory.name);
+ assert.equal((await request(b,'/admin/products/'+product.id,{token:staff})).data.product.title,product.title);
+ assert.deepEqual((await request(b,staffGalleryPath,{token:staff})).data.ids,beforeGallery);
 }finally{await matrixDb.end()}
 console.log('PASS A-01 native security matrix: owner/second owner/reader/settings/anonymous/incomplete MFA/invalid session, denied methods, immutable DB and private objects');
 console.log('PASS A-01 role-scoped ready derivative preview, linked hidden product and unlinked denial');

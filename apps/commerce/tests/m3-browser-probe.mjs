@@ -36,8 +36,9 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json(),tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,forceDuplicate=false,uncertain=null;
- function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
+ const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null;
+ function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method))},25000);const done=(fn,value)=>{clearTimeout(timeout);pending.delete(id);fn(value)};pending.set(id,{resolve:v=>done(resolve,v),reject:e=>done(reject,e)});try{ws.send(JSON.stringify({id,method,params}))}catch(e){done(reject,e)}})}
+ ws.addEventListener('close',()=>{for(const p of pending.values())p.reject(Error('CDP connection closed'))});
  ws.addEventListener('message',e=>{
    const m=JSON.parse(e.data);
    if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}
@@ -50,6 +51,9 @@ try{
      const fail=intercept&&req.url.startsWith(origin+'/admin/products?');
      let action;
      if(fail){intercept=false;action=send('Fetch.fulfillRequest',{requestId:id,responseCode:503,responseHeaders:[{name:'Content-Type',value:'application/json'},{name:'Cache-Control',value:'no-store'}],body:Buffer.from(JSON.stringify({message:'Temporary test failure'})).toString('base64')})}
+     else if(dropBefore&&req.url===origin+dropBefore&&req.method==='POST'){
+       const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));captured={path:dropBefore,key:headers['x-floway-request-key'],version:headers['x-floway-catalog-version'],body:JSON.parse(req.postData)};dropBefore=null;action=send('Fetch.failRequest',{requestId:id,errorReason:'ConnectionReset'});
+     }
      else if(forceDuplicate&&req.url===origin+'/admin/products'&&req.method==='POST'&&m.params.responseStatusCode===undefined){
        const body=JSON.parse(req.postData);body.handle=process.env.FLOWAY_M3_DUP_HANDLE;
        const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));
@@ -108,7 +112,7 @@ try{
  async function startLoss(path){lossPath=path;loseReceipt=true;captured=null;await send('Fetch.enable',{patterns:[{urlPattern:origin+path,requestStage:'Response'},{urlPattern:origin+'/floway/staff/catalog/receipt',requestStage:'Request'}]})}
  async function lost(){await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(captured);assert.equal(captured.status,200);return captured}
  async function replayNative(record,result){const r=await native(record.path,{method:'POST',body:record.body,headers:{'x-floway-catalog-version':record.version,'x-floway-request-key':record.key},status:409});assert.equal(r.result,result);return r}
- async function conflict(name){await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle();await notice('Конфликт');await screenshot('write-conflict-'+name+'-1440');await click('#apply-conflict');await notice('Изменения перенесены')}
+ async function conflict(name){await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle();await notice('Конфликт');if(name==='gallery')await waitFor('document.querySelectorAll("#conflict-panel img").length===4&&[...document.querySelectorAll("#conflict-panel img")].every(i=>i.naturalWidth>0)');await screenshot('write-conflict-'+name+'-1440');await click('#apply-conflict');await notice('Изменения перенесены')}
  await send('Page.enable');await send('Runtime.enable');await send('DOM.enable');await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
  await viewport(390);await send('Page.navigate',{url:origin+'/floway/catalog-admin'});await waitFor('!!document.querySelector("#email")');await screenshot('login-390');
  if(recoveryFixture){
@@ -147,6 +151,15 @@ try{
  const catCount=async()=>Number((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',[catName])).rows[0].n);
  assert.equal(await catCount(),1);await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await catCount(),1);assert.equal((await replayNative(categoryLoss,'success')).entity,categoryEntity);
  await click('#nav-categories');await waitIdle();
+ // Loss before a request reaches the server: the UI retries the very same
+ // UUID/body/epoch; the initial absence and one final write are DB-proven.
+ await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await fill('#category-name','Retry '+title);
+ dropBefore='/admin/product-categories';captured=null;await send('Fetch.enable',{patterns:[{urlPattern:origin+dropBefore,requestStage:'Request'}]});
+ await click('#save-category');await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(captured);const retryRecord=captured;
+ assert.equal((await db.query('select count(*)::int as n from product_category where handle=$1 and deleted_at is null',[retryRecord.body.handle])).rows[0].n,0);
+ assert.equal((await db.query("select count(*)::int as n from floway_core.audit where change->>'requestKey'=$1",[retryRecord.key])).rows[0].n,0);
+ await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');await receiptState(retryRecord,'success');
+ assert.equal((await db.query('select count(*)::int as n from product_category where handle=$1 and deleted_at is null',[retryRecord.body.handle])).rows[0].n,1);await click('#nav-categories');await waitIdle();
  const categoryId=await evaluate('[...document.querySelectorAll("[data-category-id]")].find(n=>n.textContent==='+JSON.stringify(catName)+')?.dataset.categoryId');assert.ok(categoryId);
  await click('#new-category');await waitFor('!!document.querySelector("#category-parent")');await fill('#category-name',childName);await fill('#category-parent',categoryId);await fill('#category-rank','2');await tick('#category-active');await click('#save-category');await notice('Категория сохранена');
  await fill('#category-name',childName+' изменена');await fill('#category-rank','1');
