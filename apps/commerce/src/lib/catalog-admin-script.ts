@@ -32,13 +32,14 @@ function header(){
  document.getElementById('sidebar').hidden=!role;
  document.getElementById('menu-toggle').hidden=!role;
  document.getElementById('menu-close').hidden=!role;
- const label=document.getElementById('route-label');label.hidden=!role;label.textContent='Администрирование / '+(view.startsWith('category')?'Категории':'Товары');
+ const categorySection=view==='categories'||view==='category-detail';
+ const label=document.getElementById('route-label');label.hidden=!role;label.textContent='Администрирование / '+(categorySection?'Категории':'Товары');
  menu(false);
  if(!role)return;
  append(account,el('span',owner()?'Владелец':'Только чтение','tag'),button('Выйти',async()=>{if(confirmLeave()){logout();say('Вы вышли из интерфейса.')}}));
  const products=button('Товары',async()=>{if(confirmLeave())await productsView('',0,'')},'', 'nav-products');
  const cats=button('Категории',async()=>{if(confirmLeave())await categoriesView()},'', 'nav-categories');
- products.setAttribute('aria-current',view.startsWith('product')?'page':'false');cats.setAttribute('aria-current',view.startsWith('category')?'page':'false');
+ products.setAttribute('aria-current',view.startsWith('product')?'page':'false');cats.setAttribute('aria-current',categorySection?'page':'false');
  function deferred(label){const b=el('button',label);b.type='button';b.disabled=true;b.title='Раздел пока недоступен';return b}
  append(nav,deferred('Заказы'),products,cats,deferred('Покупатели'),deferred('Оформление'),deferred('Настройки'));
 }
@@ -640,7 +641,7 @@ async function categoriesView(){
  try{
    const r=await getCategories();categories=r.rows;epoch=r.version;p.replaceChildren();
    const roots=sortedCats(categories.filter(x=>!x.parent_category_id)),seen=new Set();
-   const heading=el('div',undefined,'category-heading');for(const v of ['Название','Порядок','Видимость','Действия'])heading.append(el('span',v));p.append(heading);
+   const heading=el('div',undefined,'category-heading');for(const v of ['Название','Порядок','Видимость','Действия'])heading.append(el('span',v,v==='Порядок'?'category-order':''));p.append(heading);
    function row(c,child=false,toggle=null){
      seen.add(c.id);const r=el('div',undefined,'category-row'+(child?' child':'')),name=el('div',undefined,'category-name'),b=button(c.name,async()=>categoryView(c.id),'title');
      b.dataset.categoryId=c.id;append(name,toggle,b);
@@ -653,7 +654,7 @@ async function categoriesView(){
      append(vis,sw,el('span',(c.is_active?'Включена':'Выключена')+(effective(c,categories)?'':' · скрыта на витрине'),'tag'));
      const {details,actions}=actionMenu();actions.append(button(owner()?'Изменить':'Открыть',async()=>categoryView(c.id),'edit-link'));
      if(owner())actions.append(button('Удалить',async()=>{if(!confirm('Удалить категорию? Связанные категории и товары защищены.'))return;await mutate(base+'/categories/'+c.id+'/remove',{});await categoriesView();say('Категория удалена.')},'danger'));
-     append(r,name,el('span',String(c.rank??0),'muted'),vis,details);return r
+     append(r,name,el('span',String(c.rank??0),'muted category-order'),vis,details);return r
    }
    for(const root of roots){
      const children=el('div',undefined,'category-group'),open=!collapsedCategories.has(root.id);
