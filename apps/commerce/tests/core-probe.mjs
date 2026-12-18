@@ -42,8 +42,8 @@ async function request(base, path, { method = 'GET', body, token, key, version, 
   const data = await response.json().catch(() => null);
   return { status: response.status, data, version:response.headers.get('x-floway-catalog-version') };
 }
-const staff=(await enroll(request,a,email,password)).token;
-const reader=(await enroll(request,a,'reader@example.invalid',password)).token;
+const staffEnrollment=await enroll(request,a,email,password),readerEnrollment=await enroll(request,a,'reader@example.invalid',password);
+const staff=staffEnrollment.token,reader=readerEnrollment.token;
 console.log('PASS native staff TOTP enrollment and challenge, no MFA bypass');
 await request(a,'/admin/products',{token:reader});
 await request(a,'/admin/products',{method:'POST',token:reader,body:{title:'Forbidden'},expected:[403]});
@@ -561,12 +561,24 @@ try {
   }
 } finally {storefront.kill();}
 
+// A-01: actual owner/reader browser UI with native MFA recovery challenge,
+// live API writes and the same real private image worker, separate evidence.
+const m3Worker=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
+try{
+  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:240000});
+  const code=await new Promise((resolve,reject)=>{m3Browser.once('error',reject);m3Browser.once('close',resolve)});
+  assert.equal(code,0,'M3 actual browser probe');
+  assert.equal(m3Worker.exitCode,null,'M3 asset worker must remain active');
+}finally{try{process.kill(-m3Worker.pid,'SIGTERM')}catch{}}
+console.log('PASS M3 real admin browser, native MFA, owner CRUD and reader-only interface');
+
 // Trigger a real native workflow rejection (duplicate handle) after the
 // guard admits a valid body. The wrapper has no authoritative rollback
 // signal, so conservatively retain uncertainty until offline reconciliation.
 const duplicate=productBody('draft',true,child.id,'duplicate-handle');
 duplicate.handle=product.handle;
-await request(a,'/admin/products',{method:'POST',token:staff,body:duplicate,expected:[400,409,422,500]});
+const failedEpoch=(await request(a,versionPath,{token:staff})).data.version,failedKey=randomUUID();
+await request(a,'/admin/products',{method:'POST',token:staff,version:failedEpoch,requestKey:failedKey,body:duplicate,expected:[400,409,422,500]});
 const evidenceDb=new pg.Client({connectionString:process.env.DATABASE_URL});await evidenceDb.connect();
 let pending;
 try{
@@ -603,5 +615,5 @@ try{
   }
   console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
 }finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
-await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff}),{mode:0o600,flag:'wx'});
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate}}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

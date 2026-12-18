@@ -42,6 +42,10 @@ const updated=(await request(a,'/floway/staff/settings/season',{method:'POST',to
 assert.equal(updated.version,settings.version+1);
 await request(b,'/admin/products',{token:recovered.token,expected:[403]});
 await request(b,'/floway/staff/catalog/session',{token:recovered.token,expected:[403]});
+await request(a,'/floway/staff/catalog/version',{token:recovered.token,expected:[403]});
+await request(b,'/admin/product-categories',{token:recovered.token,expected:[403]});
+await request(a,'/admin/product-categories',{method:'POST',token:recovered.token,body:{name:'Forbidden'},expected:[403]});
+for(const path of ['/floway/staff/assets/product/prod_forbidden','/floway/staff/assets/12345678-1234-4234-8234-123456789abc/preview','/floway/staff/assets/product/prod_forbidden/12345678-1234-4234-8234-123456789abc/preview'])await request(a,path,{token:recovered.token,expected:[403]});
 await request(a,'/floway/staff/catalog/products/prod_forbidden/duplicate',{method:'POST',token:recovered.token,body:{},expected:[403]});
 await request(b,'/floway/staff/catalog/categories/pcat_forbidden/remove',{method:'POST',token:recovered.token,body:{},expected:[403]});
 await request(b,'/auth/mfa/challenges/'+challenge.mfa_challenge.id+'/verify',{method:'POST',token:challenge.token,body:{method:'recovery_code',code:codes[0]},expected:[400,401,403]});

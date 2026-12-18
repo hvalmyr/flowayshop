@@ -141,7 +141,7 @@ function effective(c,rows){return c.is_active===true&&c.is_internal===false&&(!c
 function catLabel(c,rows){const p=rows.find(x=>x.id===c.parent_category_id);return (p?p.name+' / ':'')+c.name}
 async function productsView(q=query,p=page){
  resetView('products');header();query=q;page=p;main.append(el('h1','Товары'));
- const toolbar=el('form',undefined,'toolbar'),search=field(toolbar,'search','Поиск по названию',q,'search',{maxLength:120});
+ const toolbar=el('form',undefined,'toolbar'),search=field(toolbar,'search','Поиск товаров',q,'search',{maxLength:120});
  append(toolbar,submit('Найти','search-submit'),button('Обновить',async()=>productsView(query,page),'','refresh-products'));
  if(owner())toolbar.append(button('Новый товар',async()=>productView(null),'primary','new-product'));
  main.append(toolbar);formSubmit(toolbar,async()=>productsView(search.value.trim(),0));

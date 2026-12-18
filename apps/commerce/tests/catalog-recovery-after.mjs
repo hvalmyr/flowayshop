@@ -12,6 +12,13 @@ for(const base of [a,b]){
 const epoch=await fetch(b+'/floway/staff/catalog/version',{headers:{authorization:'Bearer '+f.token},signal:AbortSignal.timeout(15000)});
 assert.equal(epoch.status,200);
 const version=(await epoch.json()).version;
+for(const [record,result] of [[f.successfulRequest,'success'],[f.uncertainRequest,'reconciled']]){
+  const replay=await fetch(b+record.path,{method:'POST',headers:{authorization:'Bearer '+f.token,'content-type':'application/json','x-floway-catalog-version':record.version,'x-floway-request-key':record.key},body:JSON.stringify(record.body),signal:AbortSignal.timeout(15000)});
+  assert.equal(replay.status,409);const receipt=await replay.json();assert.equal(receipt.code,'request_already_recorded');assert.equal(receipt.result,result);
+}
+const afterReplay=await fetch(a+'/floway/staff/catalog/version',{headers:{authorization:'Bearer '+f.token},signal:AbortSignal.timeout(15000)});
+assert.equal((await afterReplay.json()).version,version);
+console.log('PASS A-01 durable successful and reconciled operation receipts survive worker restart without replay');
 const write=await fetch(b+'/admin/products/'+f.productId,{method:'POST',headers:{authorization:'Bearer '+f.token,'content-type':'application/json','x-floway-catalog-version':version,'x-floway-request-key':randomUUID()},body:JSON.stringify({title:f.title}),signal:AbortSignal.timeout(15000)});
 assert.equal(write.status,200);assert.equal((await write.json()).product.id,f.productId);
 const after=await fetch(a+'/store/products/'+f.productId+'?fields=id',{headers:{'x-publishable-api-key':f.key},signal:AbortSignal.timeout(15000)});

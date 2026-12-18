@@ -185,7 +185,8 @@ jobs:
           set -euo pipefail
           export FLOWAY_TEST_MAIL_DIR="$(mktemp -d)"
           export FLOWAY_VISUAL_DIR="$RUNNER_TEMP/floway-m2-visual"
-          mkdir -p "$FLOWAY_VISUAL_DIR"
+          export FLOWAY_M3_VISUAL_DIR="$RUNNER_TEMP/floway-m3-visual"
+          mkdir -p "$FLOWAY_VISUAL_DIR" "$FLOWAY_M3_VISUAL_DIR"
           export FLOWAY_TEST_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
@@ -245,6 +246,15 @@ jobs:
         with:
           name: m2-visual-${{ github.run_id }}
           path: ${{ runner.temp }}/floway-m2-visual
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload M3 visual evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m3-visual-${{ github.run_id }}
+          path: ${{ runner.temp }}/floway-m3-visual
           if-no-files-found: warn
           retention-days: 7
 
