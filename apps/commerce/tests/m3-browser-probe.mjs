@@ -354,7 +354,7 @@ try{
  await click('#menu-toggle');await waitFor('document.querySelector("#menu-toggle").getAttribute("aria-expanded")==="true"');await noOverflow();await screenshot('swiss-mobile-menu-390');
  await click('#menu-close');await waitFor('document.querySelector("#menu-toggle").getAttribute("aria-expanded")==="false"');
  await click('#menu-toggle');await click('#nav-products');await waitIdle();assert.equal(await evaluate('document.querySelector("#menu-toggle").getAttribute("aria-expanded")'),'false');
- 
+
  // Verify actual keyboard focus without resizing controls.
  for(const width of [320,390,768,1440]){
    await viewport(width);await evaluate('document.querySelector("#search").focus()');
@@ -373,7 +373,7 @@ try{
  const treeSelector='[data-category-tree]';await waitFor('!!document.querySelector('+JSON.stringify(treeSelector)+')');
  await click(treeSelector);await waitIdle();assert.equal(await evaluate('document.querySelector("[data-category-tree]").getAttribute("aria-expanded")'),'false');await screenshot('swiss-tree-collapsed-1440');
  await click(treeSelector);await waitIdle();assert.equal(await evaluate('document.querySelector("[data-category-tree]").getAttribute("aria-expanded")'),'true');
- 
+
  await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await fill('#category-name',catName);await fill('#category-rank','0');await tick('#category-active');
  // The second worker advances the epoch; the stale create must preserve fields.
  const bump=await otherWrite('/admin/product-categories',{name:'Conflict witness '+title,handle:'witness-'+randomUUID(),is_active:false});
@@ -409,7 +409,7 @@ try{
  assert.equal(await categoryStatus(),true);rejectNextDialog=true;await click(categorySwitch);await waitIdle();assert.equal(await categoryStatus(),true);
  await click(categorySwitch);await notice('Видимость категории изменена');assert.equal(await categoryStatus(),false);await screenshot('swiss-category-disabled-1440');
  await click(categorySwitch);await notice('Видимость категории изменена');assert.equal(await categoryStatus(),true);
- 
+
  await evaluate('document.querySelector('+JSON.stringify('[data-category-tree="'+categoryId+'"]')+').closest(".category-row").nextElementSibling.querySelector(".category-add button").click()');
  await waitIdle();await waitFor('!!document.querySelector("#category-parent")');
  assert.equal(await evaluate('document.querySelector("#category-parent").value'),categoryId);
@@ -438,9 +438,13 @@ try{
  await click('#account button');await waitFor('!!document.querySelector("#email")');const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');
  await signIn('staff@example.invalid',ownerCodes.shift());await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
  await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');
+ assert.equal(await evaluate('document.querySelector(".editor-card").getBoundingClientRect().right<=document.querySelector("#gallery-panel").getBoundingClientRect().left'),true,'Desktop gallery to the right');
+ await viewport(390);
+ assert.equal(await evaluate('(()=>{const sections=document.querySelectorAll(".form-section"),gallery=document.querySelector("#gallery-panel").getBoundingClientRect();return sections[0].getBoundingClientRect().bottom<=gallery.top&&gallery.bottom<=sections[1].getBoundingClientRect().top})()'),true,'Mobile gallery directly after primary fields');
+ await viewport(1440);
  await search(title);const source=await productId(title);await store(source,404);
  await click('[data-visibility-product="'+source+'"]');await notice('ready main photo');await store(source,404);await screenshot('swiss-table-publication-refused-1440');await waitFor('!!document.querySelector("#publish-product")');
- 
+
  await click('#publish-product');await notice('ready main photo');await screenshot('publish-refused-1440');
  // Two actual files are staged, sanitized by the real worker, previewed, reordered and saved.
  const images=[join(dir,'fixture-a.jpg'),join(dir,'fixture-b.png')];
@@ -464,8 +468,8 @@ try{
  assert.deepEqual((await db.query('select asset_id::text as id from floway_core.product_asset where product_id=$1 order by rank',[source])).rows.map(x=>x.id),priorGallery);
  await screenshot('swiss-gallery-drag-1440');
  await click('#photo-list .photo:nth-child(1) button[aria-label="Переместить фото 1 ниже"]');await waitIdle();
- 
- 
+
+
  await evaluate('[...document.querySelectorAll("#photo-list .photo")[1].querySelectorAll("button")].find(b=>b.textContent==="Основная").click()');await waitIdle();
  await otherWrite('/admin/product-categories/'+categoryId,{rank:5});await click('#save-gallery');await conflict('gallery');
  await reloadAsOwner();await resumeDraft();await waitFor('document.querySelectorAll("#conflict-panel img").length===4&&[...document.querySelectorAll("#conflict-panel img")].every(i=>i.naturalWidth>0)');
@@ -499,7 +503,7 @@ try{
  await click(sourceSwitch);await notice('Видимость изменена');await store(source,200);await screenshot('swiss-table-visible-1440');
  await click('#mode-grid');await waitIdle();await waitFor('!!document.querySelector(".product-grid")');await screenshot('swiss-grid-filter-1440');
  await click('#mode-table');await waitIdle();await openProduct(title);
- 
+
  await click('#duplicate-product');await notice('Создан отдельный черновик');await waitFor('document.querySelector("#product-title")?.value==='+JSON.stringify(title+' — копия'));await screenshot('duplicate-draft-1440');
  await search(title);const duplicate=await productId(title+' — копия');assert.notEqual(duplicate,source);await store(duplicate,404);await openProduct(title);
  await click('#toggle-product');await notice('Видимость изменена');await store(source,404);

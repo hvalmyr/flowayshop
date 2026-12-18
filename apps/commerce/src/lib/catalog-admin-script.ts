@@ -443,7 +443,7 @@ async function productView(id){
  resetView('product-detail');currentId=id;header();main.append(el('h1',id?'Карточка товара':'Новый товар'));
  refreshCurrent=()=>productView(id);
  const actions=el('div',undefined,'editor-toolbar');append(actions,button('К списку',async()=>{if(confirmLeave())await productsView(query,page)}),button('Обновить карточку',async()=>{if(confirmLeave())await productView(id)},'','refresh-product'));main.append(actions);
- const layout=el('div',undefined,'editor-layout'),p=panel();p.append(el('p','Загрузка карточки…','muted'));layout.append(p);main.append(layout);
+ const layout=el('div',undefined,'editor-layout'),p=panel('','editor-card'),side=el('div',undefined,'editor-side');p.append(el('p','Загрузка карточки…','muted'));layout.append(p,side);main.append(layout);
  try{
    const c=await getCategories();categories=c.rows;epoch=c.version;
    let product=null,gallery={ids:[],version:c.version},channels=[];
@@ -520,27 +520,36 @@ async function productView(id){
      formDirty=false;await productView(nextId);say('Карточка сохранена.');
    });
    if(id){
+     const g=panel('Фотографии');g.id='gallery-panel';side.append(g);renderGallery(g,id);
+     const visibility=panel('Видимость','product-visibility'),line=el('div',undefined,'visibility-line'),label=el('div');
+     append(label,el('strong','Показывать на витрине'),el('p',availabilityLabel(product,categories),'muted'));
+     const on=product.status==='published'&&product.metadata?.floway_visible===true;
+     const clean=()=>{if(formDirty||galleryDirty||pendingUpload)throw Error('Сначала сохраните изменения карточки и фотографий')};
      if(owner()){
+       // These are the original native publication and visibility mutations;
+       // the UI switch only changes after the authoritative reread.
+       const sw=visibleSwitch(on,'Изменить видимость товара',async()=>{
+         clean();
+         if(product.status==='draft'){
+           if(!confirm('Опубликовать товар и включить видимость?'))return;
+           await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}});
+           await productView(id);say('Товар опубликован.');
+         }else{
+           if(!confirm(on?'Скрыть товар с витрины?':'Включить видимость товара?'))return;
+           await mutate('/admin/products/'+id,{metadata:{floway_visible:!on}});await productView(id);say('Видимость изменена.');
+         }
+       },false);
+       sw.id=product.status==='draft'?'publish-product':'toggle-product';
+       append(line,label,sw);visibility.append(line);
+       if(product.status==='draft')visibility.append(el('p','Черновик станет видимым только после проверки сервером всех обязательных данных и явного подтверждения.','muted'));
        const controls=el('div',undefined,'actions');
-       const clean=()=>{if(formDirty||galleryDirty||pendingUpload)throw Error('Сначала сохраните изменения карточки и фотографий')};
-       // A proven pre-workflow refusal still advances the catalog epoch. This action
-       // has no unsaved form/gallery edits (clean), so reread rather than silently
-       // retrying a mutation or issuing a new key against an obsolete snapshot.
-       if(product.status==='draft')controls.append(button('Опубликовать',async()=>{
-         clean();if(!confirm('Опубликовать товар и включить видимость?'))return;
-         await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}})
-         await productView(id);say('Товар опубликован.');
-       },'primary','publish-product'));
-       else{
-         controls.append(button(product.metadata?.floway_visible===true?'Выключить видимость':'Включить видимость',async()=>{clean();if(!confirm(product.metadata?.floway_visible===true?'Скрыть товар с витрины?':'Включить видимость товара?'))return;await mutate('/admin/products/'+id,{metadata:{floway_visible:product.metadata?.floway_visible!==true}});await productView(id);say('Видимость изменена.')},'','toggle-product'));
-         controls.append(button('Снять с публикации',async()=>{clean();if(!confirm('Перевести товар в черновик?'))return;await mutate('/admin/products/'+id,{status:'draft',metadata:{floway_visible:false}});await productView(id);say('Товар снят с публикации.')},'','unpublish-product'));
-       }
+       if(product.status!=='draft')controls.append(button('Перевести в черновик',async()=>{clean();if(!confirm('Перевести товар в черновик?'))return;await mutate('/admin/products/'+id,{status:'draft',metadata:{floway_visible:false}});await productView(id);say('Товар снят с публикации.')},'','unpublish-product'));
        controls.append(button('Дублировать в черновик',async()=>{clean();const r=await mutate(base+'/products/'+id+'/duplicate',{});const nextId=r.product?.id||r.entity;await productView(nextId);say('Создан отдельный черновик.'+(r.skippedPhotos?' Часть фото нужно выбрать заново.':''))},'','duplicate-product'));
-       p.append(controls);
-     }
-     const g=panel('Фотографии');g.id='gallery-panel';layout.append(g);renderGallery(g,id);
-   }
- else {const g=panel('Фотографии');g.append(el('p','Сначала сохраните черновик, затем добавьте фотографии.','muted'));layout.append(g)}
+       visibility.append(controls);
+     }else append(visibility,line,el('p','У вас доступ только к просмотру.','muted'));
+     if(!owner())append(line,label,visibleSwitch(on,'Видимость товара',async()=>{},true));
+     side.append(visibility);
+   }else {const g=panel('Фотографии','new-gallery');g.append(el('p','Сначала сохраните черновик, затем добавьте фотографии.','muted'));side.append(g)}
  }catch(e){actions.querySelector('#save-product')?.remove();p.replaceChildren(el('p','Не удалось загрузить карточку.','error'),button('Повторить',async()=>productView(id)));throw e}
 }
 function loadPreview(img,path){
