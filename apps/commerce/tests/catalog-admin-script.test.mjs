@@ -74,3 +74,34 @@ test('hash conflict never inspects an unrelated success; terminal receipt preser
    assert.ok(!storage.get(storageKey).includes('Private B'));
  }
 });
+
+test('category create and edit use the shared durable form handler for all subsequent changes',async()=>{
+ const {createContext,runInContext}=await import('node:vm');
+ // Both actual editor builders must use the shared handler; do not merely
+ // assert the helper's behavior while leaving the category listener disconnected.
+ const category=ADMIN_JS.slice(ADMIN_JS.indexOf('async function categoryView(id)'));
+ assert.match(category,/f\.addEventListener\('input',formChanged\);f\.addEventListener\('change',formChanged\)/);
+ const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+ const ctx=createContext({crypto:globalThis.crypto,TextEncoder,TextDecoder,Uint8Array,btoa,atob,sessionStorage,document:{getElementById:()=>({})}});
+ runInContext(ADMIN_JS.replace(/loginView\(\);\s*$/,''),ctx);
+ const run=s=>runInContext(s,ctx);
+ const key=Buffer.alloc(32,3).toString('base64'),session={actor:'category-actor',recoveryKey:key};
+ run("drawReplay=()=>{};role='owner';");
+ await run('loadPending('+JSON.stringify(session)+')');
+ for(const id of [null,'pcat_fixture']){
+   const fields={'category-name':'Submitted A','category-parent':'pcat_parent_a','category-rank':'1','category-active':true};
+   const latest={'category-name':'Edited B','category-parent':'pcat_parent_b','category-rank':'0','category-active':false};
+   const d={view:'category-detail',id,fields,gallery:null,sourceKey:'source-key',phase:'applied'};
+   run('view="category-detail";currentId='+JSON.stringify(id)+';formBaseline={};appliedDraft=true;');
+   await run('saveState(null,'+JSON.stringify(d)+',false)');
+   const before=storage.get('floway.catalog.outbox.v1:category-actor');
+   run('values=()=>('+JSON.stringify({...fields,'category-name':'Intermediate'})+');formChanged();');
+   run('values=()=>('+JSON.stringify(latest)+');formChanged();');
+   await run('flushDraft()');
+   assert.notEqual(storage.get('floway.catalog.outbox.v1:category-actor'),before);
+   run("recoveryKey=null;recoveredDraft=null;appliedDraft=false;");
+   await run('loadPending('+JSON.stringify(session)+')');
+   assert.deepEqual(JSON.parse(run('JSON.stringify(recoveredDraft.fields)')),latest);
+   assert.equal(run('recoveredDraft.id'),id);assert.equal(run('pendingRequest'),null);
+ }
+});

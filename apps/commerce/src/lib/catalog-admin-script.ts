@@ -526,7 +526,7 @@ async function categoryView(id){
  const rank=field(f,'category-rank','Порядок',String(current?.rank??0),'number',{min:0,step:1,required:true,disabled:readonly});
  const active=check(f,'category-active','Включена',current?.is_active??false,readonly);
  if(!readonly)f.append(submit('Сохранить категорию','save-category'));
- p.append(f);main.append(p);formBaseline=values();f.addEventListener('input',()=>formDirty=true);f.addEventListener('change',()=>formDirty=true);
+ p.append(f);main.append(p);formBaseline=values();f.addEventListener('input',formChanged);f.addEventListener('change',formChanged);
  formSubmit(f,async()=>{
    const order=Number(rank.value);if(!Number.isSafeInteger(order)||order<0)throw Error('Порядок должен быть целым неотрицательным числом');
    const body={name:name.value.trim(),parent_category_id:parent.value||null,rank:order,is_active:active.checked,...(!id?{handle:'floway-'+crypto.randomUUID(),is_internal:false}:{})};

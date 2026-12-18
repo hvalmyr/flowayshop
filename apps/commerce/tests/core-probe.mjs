@@ -4,6 +4,7 @@ import { randomUUID,randomBytes,createHash } from 'node:crypto';
 import { spawn,spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import pg from 'pg';
+import {S3Client,ListObjectsV2Command,GetObjectCommand} from '@aws-sdk/client-s3';
 import {writeFile,readFile,unlink,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {enroll} from './staff-mfa-helper.mjs';
@@ -396,7 +397,8 @@ for(let i=0;i<30&&!resetToken;i++){
   if(!resetToken)await sleep(500);
 }
 assert.ok(resetToken,'Synthetic stale-owner reset delivered');await sleep(1100);
-await request(b,'/auth/user/emailpass/update',{method:'POST',token:resetToken,body:{password:randomBytes(32).toString('hex')}});
+const stalePassword=randomBytes(32).toString('hex');
+await request(b,'/auth/user/emailpass/update',{method:'POST',token:resetToken,body:{password:stalePassword}});
 for(const base of [a,b])await request(base,'/floway/staff/catalog/session',{token:staleToken,expected:[401]});
 console.log('PASS formerly valid owner MFA token invalidated by native credential reset');
 const unfinished=(await request(a,'/auth/user/emailpass',{method:'POST',body:{email,password}})).data;
@@ -434,12 +436,40 @@ async function matrixSnapshot(){
    result[table]=(await matrixDb.query("select md5(coalesce(string_agg(to_jsonb(t)::text,',' order by to_jsonb(t)::text),'')) as digest from "+table+' t')).rows[0].digest;
  }return result;
 }
+// Use the same signed SDK/credentials as the loopback server asset store,
+// but only inside the disposable CI probe. Inventory is independent of DB keys.
+assert.equal(process.env.FLOWAY_S3_ENDPOINT,'http://127.0.0.1:8333');
+assert.equal(process.env.FLOWAY_S3_BUCKET,'floway-m1');
+assert.notEqual(process.env.NODE_ENV,'production');
+assert.ok(process.env.FLOWAY_S3_ACCESS_KEY&&process.env.FLOWAY_S3_SECRET_KEY);
+const matrixS3=new S3Client({endpoint:process.env.FLOWAY_S3_ENDPOINT,region:'us-east-1',forcePathStyle:true,
+ credentials:{accessKeyId:process.env.FLOWAY_S3_ACCESS_KEY,secretAccessKey:process.env.FLOWAY_S3_SECRET_KEY},
+ requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED',maxAttempts:2});
+async function privateSnapshot(){
+ const inventory=new Map();let cursor;const seen=new Set();
+ do{
+   const page=await matrixS3.send(new ListObjectsV2Command({Bucket:'floway-m1',ContinuationToken:cursor}),{abortSignal:AbortSignal.timeout(20000)});
+   for(const object of page.Contents||[]){
+     assert.ok(typeof object.Key==='string'&&!inventory.has(object.Key),'Unique private inventory entry');
+     const r=await matrixS3.send(new GetObjectCommand({Bucket:'floway-m1',Key:object.Key}),{abortSignal:AbortSignal.timeout(20000)});
+     assert.ok(r.Body&&Number.isSafeInteger(object.Size)&&r.ContentLength===object.Size,'Listed and read private size agree');
+     const hash=createHash('sha256');let size=0;
+     for await(const chunk of r.Body){size+=chunk.length;hash.update(chunk)}
+     assert.equal(size,object.Size,'Private object read complete');
+     inventory.set(object.Key,{size,sha256:hash.digest('hex'),etag:object.ETag,lastModified:object.LastModified?.toISOString()});
+   }
+   if(!page.IsTruncated)break;
+   cursor=page.NextContinuationToken;assert.ok(cursor&&!seen.has(cursor),'S3 pagination advances');seen.add(cursor);
+ }while(true);
+ assert.ok(inventory.size>0&&privateObjectKeys.every(k=>inventory.has(k)),'Private fixture objects actually present in signed inventory');
+ return [...inventory].sort(([a],[b])=>a<b?-1:a>b?1:0);
+}
 try{
- const before=await matrixSnapshot();
+ const before=await matrixSnapshot(),objectsBefore=await privateSnapshot();
  for(const [method,path,body] of matrixPaths){
-   for(const t of [undefined,invalidToken,unfinished.token,matrixSettings])await denied(method,path,t,body);
+   for(const base of [a,b])for(const t of [undefined,invalidToken,unfinished.token,matrixSettings])await denied(method,path,t,body,[401,403],base);
    for(const base of [a,b])await denied(method,path,staleToken,path===receiptPath?{...body,actor:staleSession.actor}:body,[401],base);
-   if(method==='POST'||path===previewPath)await denied(method,path,reader,body);
+   if(method==='POST'||path===previewPath){for(const base of [a,b])await denied(method,path,reader,body,[401,403],base);}
    else if(path===linkedPreview)await assertStaffPreview(b,path,reader);
    else await request(b,path,{token:reader});
    // A registered alternate method must not bypass staffBoundary or fall
@@ -447,17 +477,22 @@ try{
    const allowedMethods=new Set(matrixPaths.filter(x=>x[1]===path).map(x=>x[0]));
    for(const method of ['GET','POST','PUT','PATCH','DELETE'])if(!allowedMethods.has(method)){
      const payload=['POST','PUT','PATCH'].includes(method)?{}:undefined;
-     await denied(method,path,staff,payload,[403,404,405]);
+     for(const base of [a,b])await denied(method,path,staff,payload,[403,404,405],base);
      for(const base of [a,b])await denied(method,path,staleToken,payload,[401,403,404,405],base);
    }
  }
  for(const path of ['/admin/products/batch','/admin/products/import','/admin/products/'+product.id+'/variants','/admin/product-categories/'+root.id+'/products','/floway/staff/assets/'+upload.id+'/original']){
-   await denied('POST',path,staff,{},[403,404,405]);
+   for(const base of [a,b])await denied('POST',path,staff,{},[403,404,405],base);
    for(const base of [a,b])await denied('POST',path,staleToken,{},[401,403,404,405],base);
  }
- await denied('GET',previewPath,secondOwner,undefined,[404]);
- await denied('POST',receiptPath,secondOwner,matrixReceipt,[400]);
+ for(const base of [a,b]){await denied('GET',previewPath,secondOwner,undefined,[404],base);
+ await denied('POST',receiptPath,secondOwner,matrixReceipt,[400],base);}
  assert.deepEqual(await matrixSnapshot(),before,'Denied requests leave native catalog, asset ownership, epoch and audit unchanged');
+ const objectsAfter=await privateSnapshot();
+ // Compare inventory, size, content, and available replacement metadata without
+ // exposing private object keys or content in assertion diagnostics.
+ assert.ok(JSON.stringify(objectsAfter)===JSON.stringify(objectsBefore),'Denied matrix leaves all private S3 objects unchanged');
+ console.log('PASS signed S3 inventory/size/SHA-256 before and after denied matrix on both workers ('+objectsBefore.length+' objects)');
  // The other owner may read linked derivatives but not the private original,
  // nor copy the first owner's gallery links when duplicating the product.
  await assertStaffPreview(b,linkedPreview,secondOwner);
@@ -497,7 +532,7 @@ try{
  assert.equal((await request(b,'/admin/product-categories/'+root.id,{token:staff})).data.product_category.name,beforeCategory.name);
  assert.equal((await request(b,'/admin/products/'+product.id,{token:staff})).data.product.title,product.title);
  assert.deepEqual((await request(b,staffGalleryPath,{token:staff})).data.ids,beforeGallery);
-}finally{await matrixDb.end()}
+}finally{matrixS3.destroy();await matrixDb.end()}
 console.log('PASS A-01 native security matrix: owner/second owner/reader/settings/anonymous/incomplete MFA/invalid session/credential-revoked authentic owner on both workers, denied methods, immutable DB and private objects');
 console.log('PASS A-01 role-scoped ready derivative preview, linked hidden product and unlinked denial');
 const images=(await request(b,'/floway/images/product/'+product.id)).data;assert.deepEqual(images.ids,[upload.id]);
@@ -702,7 +737,7 @@ const browserDuplicate=(await admin('/admin/products',{...productBody('draft'),h
 assert.equal(browserDuplicate.handle,browserDuplicateHandle);
 const m3Worker=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
 try{
-  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_OWNER_CODES:JSON.stringify(staffEnrollment.codes.slice(1,-2)),FLOWAY_M3_OWNER_TOTP:staffEnrollment.totpSecret,FLOWAY_M3_OTHER_CODE:secondEnrollment.codes[0],FLOWAY_M3_OTHER_CODES:JSON.stringify(secondEnrollment.codes.slice(1,5)),FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
+  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_OWNER_CODES:JSON.stringify(staffEnrollment.codes.slice(1,-2)),FLOWAY_M3_OWNER_TOTP:staffEnrollment.totpSecret,FLOWAY_M3_OTHER_CODE:secondEnrollment.codes[0],FLOWAY_M3_OTHER_CODES:JSON.stringify(secondEnrollment.codes.slice(1,5)),FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_DRAFT_PASSWORD:stalePassword,FLOWAY_M3_DRAFT_CODES:JSON.stringify(staleEnrollment.codes),FLOWAY_M3_DRAFT_TOTP:staleEnrollment.totpSecret,FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
   const code=await new Promise((resolve,reject)=>{m3Browser.once('error',reject);m3Browser.once('close',resolve)});
   assert.equal(code,0,'M3 actual browser probe');
   assert.equal(m3Worker.exitCode,null,'M3 asset worker must remain active');
