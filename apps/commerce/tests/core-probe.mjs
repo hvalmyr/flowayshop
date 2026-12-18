@@ -18,7 +18,7 @@ const suffix = randomUUID();
 async function request(base, path, { method = 'GET', body, token, key, version, requestKey, expected = [200] } = {}) {
   // Adapt existing HTTP fixtures to the mandatory preconditions, not a bypass.
   // Never automatically replay a mutation. Explicit null exercises missing headers.
-  const mutation=method==='POST'&&(/^\/admin\/(products|product-categories)(\/[A-Za-z0-9_]+)?$/.test(path)||/^\/floway\/staff\/assets\/product\/prod_[A-Za-z0-9]+$/.test(path));
+  const mutation=method==='POST'&&(/^\/admin\/(products|product-categories)(\/[A-Za-z0-9_]+)?$/.test(path)||/^\/floway\/staff\/assets\/product\/prod_[A-Za-z0-9]+$/.test(path)||/^\/floway\/staff\/catalog\/(products\/prod_[A-Za-z0-9]+\/duplicate|categories\/pcat_[A-Za-z0-9]+\/remove)$/.test(path));
   if(mutation&&token&&!expected.includes(403)){
     if(version===undefined){
       const epoch=await request(base,'/floway/staff/catalog/version',{token,expected:[200,503]});
@@ -160,6 +160,32 @@ await request(a,'/admin/products/'+strictDraft.id,{method:'POST',token:staff,bod
 await admin('/admin/products/'+strictDraft.id,{status:'draft',metadata:{floway_visible:false}});
 await request(b,'/store/products/'+strictDraft.id+'?fields=id',{key,expected:[404]});
 console.log('PASS A-01 strict native draft, publication prerequisites, ready gallery and protected marker');
+const duplicatePath='/floway/staff/catalog/products/'+strictDraft.id+'/duplicate';
+await request(a,duplicatePath,{method:'POST',token:reader,body:{},expected:[403]});
+await request(b,duplicatePath,{method:'POST',body:{},expected:[401,403]});
+const duplicateEpoch=(await request(a,'/floway/staff/catalog/version',{token:staff})).data.version;
+const duplicateKey=randomUUID();
+const cloned=(await request(a,duplicatePath,{method:'POST',token:staff,version:duplicateEpoch,requestKey:duplicateKey,body:{}})).data;
+assert.equal(cloned.product.status,'draft');assert.notEqual(cloned.product.id,strictDraft.id);
+assert.equal(cloned.copiedPhotos,1);assert.equal(cloned.skippedPhotos,0);
+const clonedRead=(await request(b,'/admin/products/'+cloned.product.id,{token:reader})).data.product;
+assert.equal(clonedRead.metadata.floway_visible,false);assert.equal(clonedRead.metadata.floway_catalog_v1,true);
+assert.deepEqual((await request(b,'/floway/staff/assets/product/'+cloned.product.id,{token:reader})).data.ids,[placeholder.id]);
+assert.deepEqual((await request(a,'/floway/staff/assets/product/'+strictDraft.id,{token:staff})).data.ids,[placeholder.id]);
+await request(b,'/store/products/'+cloned.product.id+'?fields=id',{key,expected:[404]});
+const duplicateReplay=(await request(b,duplicatePath,{method:'POST',token:staff,version:duplicateEpoch,requestKey:duplicateKey,body:{},expected:[409]})).data;
+assert.equal(duplicateReplay.entity,cloned.product.id);assert.equal(duplicateReplay.result,'success');
+const leaf=(await admin('/admin/product-categories',{name:'Removable '+suffix,handle:'removable-'+suffix,is_active:false})).product_category;
+await admin('/admin/product-categories/'+leaf.id,{name:'Renamed '+suffix,rank:0});
+const removePath='/floway/staff/catalog/categories/'+leaf.id+'/remove';
+await request(a,removePath,{method:'POST',token:reader,body:{},expected:[403]});
+await request(a,'/floway/staff/catalog/categories/'+root.id+'/remove',{method:'POST',token:staff,body:{},expected:[409]});
+await request(a,'/floway/staff/catalog/categories/'+child.id+'/remove',{method:'POST',token:staff,body:{},expected:[409]});
+await request(a,removePath,{method:'POST',token:staff,body:{}});
+await request(b,'/admin/product-categories/'+leaf.id,{token:staff,expected:[404]});
+assert.equal((await request(a,'/floway/staff/catalog/session',{token:staff})).data.role,'owner');
+assert.equal((await request(b,'/floway/staff/catalog/session',{token:reader})).data.role,'catalog_reader');
+console.log('PASS A-01 protected duplicate draft, same-owner gallery links, replay, category reference refusal and safe removal');
 async function readyProduct(body,photo=placeholder.id){
   const created=(await admin('/admin/products',{...body,status:'draft'})).product;
   await request(a,'/floway/staff/assets/product/'+created.id,{method:'POST',token:staff,body:{ids:[photo]}});
@@ -225,6 +251,8 @@ assert.equal(omittedPersisted.variants[0].manage_inventory,false);
 await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{variants:[{id:product.variants[0].id,manage_inventory:true}]},expected:[400]});
 console.log('PASS explicit tracking denied, omitted tracking normalized, persisted untracked variant');
 const draft=(await admin('/admin/products',productBody('draft'))).product;
+await admin('/admin/products/'+draft.id,{metadata:{floway_visible:true}});
+assert.equal((await admin('/admin/products/'+draft.id)).product.metadata.floway_visible,true);
 const hidden=await readyProduct(productBody('published',false,child.id,'hidden'));
 const unavailable=await readyProduct(productBody('published',true,other.id,'disabled-category'));
 assert.ok(product.id && draft.id && hidden.id && unavailable.id);

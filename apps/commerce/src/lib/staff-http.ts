@@ -115,9 +115,11 @@ export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,n
     }
     if(!rejection&&group==='product-categories'){
       const body=req.validatedBody as Record<string,unknown>;
+      if(body.name!==undefined&&(typeof body.name!=='string'||!body.name.trim()||body.name.length>300))res.status(400).json({message:'Invalid category name'});
+      if(!rejection&&body.rank!==undefined&&(typeof body.rank!=='number'||!Number.isSafeInteger(body.rank)||body.rank<0))res.status(400).json({message:'Invalid category rank'});
       // Read the proposed parent after native validation and while the durable
       // write marker excludes other admitted catalog mutations.
-      if(!parts[3]||body.parent_category_id!==undefined){
+      if(!rejection&&(!parts[3]||body.parent_category_id!==undefined)){
         const query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
         const result=await query.graph({entity:'product_category',fields:['id','parent_category_id'],pagination:{skip:0,take:10001}});
         if(result.data.length>10000||(result.metadata?.count??0)>10000){

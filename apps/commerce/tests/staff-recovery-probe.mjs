@@ -41,6 +41,9 @@ const settings=(await request(b,'/floway/staff/settings/season',{token:recovered
 const updated=(await request(a,'/floway/staff/settings/season',{method:'POST',token:recovered.token,body:{expectedVersion:settings.version,value:settings.value}})).data.setting;
 assert.equal(updated.version,settings.version+1);
 await request(b,'/admin/products',{token:recovered.token,expected:[403]});
+await request(b,'/floway/staff/catalog/session',{token:recovered.token,expected:[403]});
+await request(a,'/floway/staff/catalog/products/prod_forbidden/duplicate',{method:'POST',token:recovered.token,body:{},expected:[403]});
+await request(b,'/floway/staff/catalog/categories/pcat_forbidden/remove',{method:'POST',token:recovered.token,body:{},expected:[403]});
 await request(b,'/auth/mfa/challenges/'+challenge.mfa_challenge.id+'/verify',{method:'POST',token:challenge.token,body:{method:'recovery_code',code:codes[0]},expected:[400,401,403]});
 const second=(await request(a,'/auth/user/emailpass',{method:'POST',body:{email,password:next}})).data;
 await request(b,'/auth/mfa/challenges/'+second.mfa_challenge.id+'/verify',{method:'POST',token:second.token,body:{method:'recovery_code',code:codes[0]},expected:[400,401,403]});

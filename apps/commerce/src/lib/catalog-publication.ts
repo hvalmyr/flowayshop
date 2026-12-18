@@ -29,7 +29,7 @@ function priceMinor(value:unknown):number|null{
   if(s.includes('.'))s=s.replace(/0+$/,'').replace(/\.$/,'');
   try{const n=rubToMinor(s);return n>0?n:null;}catch{return null;}
 }
-function plainPrice(value:unknown):number|null{
+export function plainPrice(value:unknown):number|null{
   const p=obj(value);if(!p||p.currency_code!=='rub'||p.min_quantity!=null||p.max_quantity!=null||p.price_list_id!=null)return null;
   if(p.rules!==undefined&&(!obj(p.rules)||Object.keys(obj(p.rules)!).length))return null;
   if(p.price_rules!==undefined&&(!Array.isArray(p.price_rules)||p.price_rules.length))return null;
