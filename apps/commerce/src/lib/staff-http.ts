@@ -2,7 +2,8 @@ import type {IAuthModuleService} from '@medusajs/framework/types';
 import {Modules,ContainerRegistrationKeys} from '@medusajs/framework/utils';
 import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNextFunction } from '@medusajs/framework/http';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {beginNativeMutation,finishNativeMutation,proveAvailable} from './catalog-boundary';
+import {beginNativeMutation,finishNativeMutation,proveAvailable,startCatalogRead,catalogReadCurrent} from './catalog-boundary';
+import {validCatalogVersion} from './catalog-version';
 import {snapshot} from './catalog-gate';
 import {validateProductDetailsWrite} from './product-details-write';
 import {categoryParentAllowed} from './category-structure';
@@ -41,6 +42,22 @@ export async function staffBoundary(req:MedusaRequest,res:MedusaResponse,next:Me
     const body=req.body as Record<string,unknown>|undefined;
     if(body?.type!=='publishable'){res.status(403).json({message:'Forbidden'});return;}
   }
+  // Bind an administrative list/detail read to a stable version. Unlike the
+  // public read, this route returns native catalog fields to authorized staff.
+  if(req.method==='GET'&&/^\/admin\/(products|product-categories)(\/[A-Za-z0-9_]+)?$/.test(path)){
+    const db=flowayDb(req.scope),version=await startCatalogRead(db);
+    if(version===null){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
+    const send=res.json.bind(res);
+    res.json=((body:unknown)=>{
+      if(res.statusCode>=400)return send(body);
+      void catalogReadCurrent(db,version).then(current=>{
+        if(res.destroyed||res.headersSent)return;
+        if(!current){res.status(503);send({message:'Catalog changed'});return;}
+        res.setHeader('X-Floway-Catalog-Version',version);send(body);
+      }).catch(()=>{if(!res.destroyed&&!res.headersSent){res.status(503);send({message:'Catalog temporarily unavailable'});}});
+      return res;
+    }) as typeof res.json;
+  }
   next();
 }
 
@@ -59,9 +76,15 @@ export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,n
   const db=flowayDb(req.scope);
   const safeFields=new Set(['title','name','description','status','handle','metadata','categories','variants','options','is_active','is_internal','parent_category_id','rank','sales_channels','countries','currency_code','type','add','remove','images','thumbnail','collection_id','origin_country','length']);
   const keys=Object.keys(req.validatedBody as Record<string,unknown>).filter(k=>safeFields.has(k)).sort();
-  let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true);
-  for(let i=0;!operation&&i<20;i++){await sleep(50);operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true);}
-  if(!operation){res.status(409).json({message:'Catalog mutation pending'});return;}
+  const expectedVersion=req.headers['x-floway-catalog-version'];
+  if(expectedVersion!==undefined&&!validCatalogVersion(expectedVersion)){
+    res.status(400).json({message:'Invalid catalog version'});return;
+  }
+  let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true,expectedVersion);
+  // A stale conditional edit must never be silently replayed against a new
+  // version. Keep M1 behavior for legacy calls without a precondition.
+  for(let i=0;expectedVersion===undefined&&!operation&&i<20;i++){await sleep(50);operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true);}
+  if(!operation){res.status(409).json({message:'Catalog changed or mutation pending'});return;}
   const pending=operation;
   // Until next() enters the native handler, no native write is possible. Capture
   // our validation responses and commit the proven no-op before sending them.

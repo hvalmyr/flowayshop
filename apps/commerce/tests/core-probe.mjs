@@ -15,19 +15,20 @@ const a = 'http://127.0.0.1:9000', b = 'http://127.0.0.1:9001';
 const email = 'staff@example.invalid', password = process.env.FLOWAY_TEST_PASSWORD;
 assert.ok(password);
 const suffix = randomUUID();
-async function request(base, path, { method = 'GET', body, token, key, expected = [200] } = {}) {
+async function request(base, path, { method = 'GET', body, token, key, version, expected = [200] } = {}) {
   const response = await fetch(base + path, {
     method, redirect: 'error', signal: AbortSignal.timeout(45000),
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(token ? { authorization: 'Bearer ' + token } : {}),
-      ...(key ? { 'x-publishable-api-key': key } : {})
+      ...(key ? { 'x-publishable-api-key': key } : {}),
+      ...(version===undefined?{}:{'x-floway-catalog-version':version})
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   assert.ok(expected.includes(response.status), method + ' ' + path + ' unexpected HTTP ' + response.status);
   const data = await response.json().catch(() => null);
-  return { status: response.status, data };
+  return { status: response.status, data, version:response.headers.get('x-floway-catalog-version') };
 }
 const staff=(await enroll(request,a,email,password)).token;
 const reader=(await enroll(request,a,'reader@example.invalid',password)).token;
@@ -124,6 +125,21 @@ try{
   assert.equal((await checkGate.query('select active from floway_core.catalog_boundary where id=1')).rows[0].active,null);
 }finally{await checkGate.end();}
 console.log('PASS real HTTP missing product and native validation rejection leave catalog and writes available');
+const versionPath='/floway/staff/catalog/version';
+await request(a,versionPath,{expected:[401,403]});
+const epoch=(await request(a,versionPath,{token:reader})).data.version;
+assert.match(epoch,/^[0-9]+$/);
+const readForEdit=await request(a,'/admin/products/'+product.id,{token:staff});
+assert.equal(readForEdit.version,epoch);
+const conflicting=await Promise.all([request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:epoch,body:{title:product.title},expected:[200,409]}),request(b,'/admin/products/'+product.id,{method:'POST',token:staff,version:epoch,body:{title:product.title+' stale'},expected:[200,409]})]);
+assert.deepEqual(conflicting.map(x=>x.status).sort(),[200,409]);
+const afterConflict=await request(b,'/admin/products/'+product.id,{token:staff});
+assert.notEqual(afterConflict.version,epoch);
+assert.equal(afterConflict.data.product.title,conflicting[0].status===200?product.title:product.title+' stale');
+await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:epoch,body:{title:'Forbidden replay'},expected:[409]});
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,version:'-1',body:{title:'Forbidden version'},expected:[400]});
+await admin('/admin/products/'+product.id,{title:product.title});
+console.log('PASS A-01 conditional native writes: two workers, one winner, stale replay and malformed epoch rejected');
 const tracked=productBody('draft',true,child.id,'tracked');
 tracked.variants[0].manage_inventory=true;
 await request(a,'/admin/products',{method:'POST',token:staff,body:tracked,expected:[400]});
@@ -287,6 +303,8 @@ await request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:s
 const ordered=[retry.id,upload.id];
 await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:ordered}});
 const staffReordered=(await request(b,staffGalleryPath,{token:reader})).data;
+await request(a,staffGalleryPath,{method:'POST',token:staff,version:staffGallery.version,body:{ids:[upload.id]},expected:[409]});
+await request(b,staffGalleryPath,{method:'POST',token:staff,version:'not-a-version',body:{ids:[upload.id]},expected:[400]});
 assert.deepEqual(staffReordered.ids,ordered);assert.equal(staffReordered.primary,retry.id);
 const reordered=(await request(b,'/store/products/'+product.id+'?fields=id,thumbnail,*images',{key})).data.product;
 assert.equal(reordered.thumbnail,'/floway/images/'+retry.id);

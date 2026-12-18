@@ -12,9 +12,12 @@ async function boundary(db:Database):Promise<Boundary>{
 // Persist a pending record before native mutation. If the process crashes or the
 // connection closes prematurely, leave pending and fail closed. Never auto-clear
 // an uncertain native transaction based on elapsed time.
-export async function beginNativeMutation(db:Database,actor:string,action:string,entity:string,keys:string[],guarded:boolean):Promise<NativeMutation|null>{
+export async function beginNativeMutation(db:Database,actor:string,action:string,entity:string,keys:string[],guarded:boolean,expectedVersion?:string):Promise<NativeMutation|null>{
   return db.transaction(async trx=>{
-    if(guarded&&(await boundary(trx)).active)return null;
+    if(guarded){
+      const current=await boundary(trx);
+      if(current.active||(expectedVersion!==undefined&&current.version!==expectedVersion))return null;
+    }
     const id=randomUUID();
     await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,?,'pending',?::jsonb)",
       [id,actor,action,entity,JSON.stringify({fields:keys})]);
@@ -70,9 +73,11 @@ export async function catalogReadCurrent(db:Database,version:string):Promise<boo
 }
 // Gallery writes are atomic in our own schema, so no durable pending marker is needed.
 // Native writes and reads observe the same version/active row.
-export async function galleryMutation<T>(db:Database,work:(trx:Database)=>Promise<T>):Promise<T>{
+export async function galleryMutation<T>(db:Database,work:(trx:Database)=>Promise<T>,expectedVersion?:string):Promise<T>{
   return db.transaction(async trx=>{
-    if((await boundary(trx)).active)throw new Error('Catalog mutation pending');
+    const current=await boundary(trx);
+    if(current.active)throw new Error('Catalog mutation pending');
+    if(expectedVersion!==undefined&&current.version!==expectedVersion)throw new Error('Catalog version conflict');
     const result=await work(trx);
     await trx.raw('update floway_core.catalog_boundary set version=version+1 where id=1');
     return result;

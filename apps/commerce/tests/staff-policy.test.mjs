@@ -34,3 +34,11 @@ test('A-01 staff image reads are method and role scoped',()=>{
   assert.equal(permitted('owner','POST',linked),false);
   assert.equal(permitted('owner','GET',gallery+'/not-a-uuid/preview'),false);
 });
+
+test('catalog epoch read is not a write or settings grant',()=>{
+  const path='/floway/staff/catalog/version';
+  assert.equal(permitted('owner','GET',path),true);
+  assert.equal(permitted('catalog_reader','GET',path),true);
+  assert.equal(permitted('settings_manager','GET',path),false);
+  for(const role of ['owner','catalog_reader','settings_manager'])assert.equal(permitted(role,'POST',path),false);
+});

@@ -7,6 +7,7 @@ import {localS3} from './asset-store';
 import {rateLimit} from './customer-auth';
 import {snapshot} from './catalog-gate';
 import {startCatalogRead,catalogReadCurrent} from './catalog-boundary';
+import {validCatalogVersion} from './catalog-version';
 const actor=(req:MedusaRequest)=>(req as AuthenticatedMedusaRequest).auth_context.actor_id;
 export async function uploadAsset(req:MedusaRequest,res:MedusaResponse){
   const db=flowayDb(req.scope),owner=actor(req);
@@ -37,8 +38,10 @@ export async function updateGallery(req:MedusaRequest,res:MedusaResponse){
   const query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
   const p=await query.graph({entity:'product',fields:['id'],filters:{id}});
   if(p.data.length!==1){res.status(404).json({message:'Not found'});return;}
-  try{await replaceAssets(flowayDb(req.scope),id,ids,actor(req));}
-  catch{res.status(409).json({message:'Asset unavailable'});return;}
+  const expectedVersion=req.headers['x-floway-catalog-version'];
+  if(expectedVersion!==undefined&&!validCatalogVersion(expectedVersion)){res.status(400).json({message:'Invalid catalog version'});return;}
+  try{await replaceAssets(flowayDb(req.scope),id,ids,actor(req),expectedVersion);}
+  catch{res.status(409).json({message:'Asset unavailable or catalog changed'});return;}
   res.json({ids,primary:ids[0]??null});
 }
 export async function publicGallery(req:MedusaRequest,res:MedusaResponse){

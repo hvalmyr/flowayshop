@@ -55,7 +55,7 @@ export async function orderedAssets(db:Database,productId:string):Promise<string
     where pa.product_id=? and a.state='ready' order by pa.rank`,[productId]);
   return result.map(r=>r.asset_id);
 }
-export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string){
+export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string,expectedVersion?:string){
   if(ids.length>50||new Set(ids).size!==ids.length||ids.some(x=>!assetId(x)))throw new Error('Invalid gallery');
   await galleryMutation(db,async trx=>{
     for(const id of ids){
@@ -66,7 +66,7 @@ export async function replaceAssets(db:Database,productId:string,ids:string[],ac
     for(let i=0;i<ids.length;i++)await trx.raw('insert into floway_core.product_asset(product_id,asset_id,rank) values(?,?,?)',[productId,ids[i],i]);
     await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,?,'success',?::jsonb)",
       [randomUUID(),actor,'gallery.replace',productId,JSON.stringify({count:ids.length})]);
-  });
+  },expectedVersion);
 }
 export async function findPublicAsset(db:Database,id:string,visibleIds:readonly string[]):Promise<Asset|null>{
   if(!assetId(id)||!visibleIds.length)return null;
