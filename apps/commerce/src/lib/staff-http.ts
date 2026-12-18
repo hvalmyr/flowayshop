@@ -7,6 +7,7 @@ import {validCatalogVersion} from './catalog-version';
 import {validRequestKey,catalogRequest} from './catalog-request';
 import {snapshot} from './catalog-gate';
 import {validateProductDetailsWrite} from './product-details-write';
+import {validateCatalogPublication} from './catalog-publication';
 import {categoryParentAllowed} from './category-structure';
 import type {CategoryLink} from './category-structure';
 import { flowayDb,rows } from './floway-db';
@@ -130,6 +131,11 @@ export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,n
       let validated=false;
       await validateProductDetailsWrite(req,res,()=>{validated=true;});
       if(!validated&&!rejection)throw new Error('Missing product validation outcome');
+      if(!rejection){
+        let publicationValidated=false;
+        await validateCatalogPublication(req,res,()=>{publicationValidated=true;});
+        if(!publicationValidated&&!rejection)throw new Error('Missing publication validation outcome');
+      }
     }
   }catch(error){
     // Exception before native entry is also a proven no-op. No guess from HTTP status.

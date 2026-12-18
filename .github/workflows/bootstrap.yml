@@ -107,7 +107,7 @@ jobs:
           done
       - run: npm ci --no-audit --no-fund
       - name: RUB and availability contract tests
-        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs tests/staff-policy.test.mjs tests/tochka-webhook.test.mjs tests/image-codec.test.mjs
+        run: node --test tests/rub.test.mjs tests/availability.test.mjs tests/tochka-contract.test.mjs tests/product-details.test.mjs tests/staff-policy.test.mjs tests/tochka-webhook.test.mjs tests/image-codec.test.mjs tests/category-structure.test.mjs tests/catalog-version.test.mjs tests/catalog-request.test.mjs
       - name: Commerce TypeScript check
         run: ./node_modules/.bin/tsc --noEmit --pretty false
       - run: npm run migrate

@@ -56,10 +56,11 @@ export async function orderedAssets(db:Database,productId:string):Promise<string
     where pa.product_id=? and a.state='ready' order by pa.rank`,[productId]);
   return result.map(r=>r.asset_id);
 }
-export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string,expectedVersion?:string,request?:CatalogRequest){
+export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string,expectedVersion?:string,request?:CatalogRequest,beforeReplace?:()=>Promise<void>){
   if(ids.length>50||new Set(ids).size!==ids.length||ids.some(x=>!assetId(x)))throw new Error('Invalid gallery');
   await galleryMutation(db,async trx=>{
     if(request&&await previousCatalogRequest(trx,actor,request))throw new Error('Request already recorded');
+    if(beforeReplace)await beforeReplace();
     for(const id of ids){
       const [asset]=await rows<Asset>(trx,"select * from floway_core.asset where id=? and owner=? and state='ready'",[id,actor]);
       if(!asset)throw new Error('Asset unavailable');

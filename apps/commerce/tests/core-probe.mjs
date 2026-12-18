@@ -4,7 +4,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { spawn,spawnSync } from 'node:child_process';
 import sharp from 'sharp';
 import pg from 'pg';
-import {writeFile} from 'node:fs/promises';
+import {writeFile,readFile,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {enroll} from './staff-mfa-helper.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -109,13 +109,62 @@ await admin('/admin/product-categories/'+child.id,{name:child.name});
 console.log('PASS A-01 native category depth and cycle rejection');
 const productBody = (status, visible=true, categoryId=child.id, label=status) => ({
   title:'Fixture '+suffix+' '+label,status,handle:suffix+'-'+label,
-  thumbnail:'https://example.invalid/fixture-native-thumbnail',images:[{url:'https://example.invalid/fixture-native-image'}],
+  description:'Синтетическое описание',
   metadata:{floway_visible:visible,floway_details:{composition:'Ель, хлопок',unit:'шт.',stemCount:5},private_fixture:'not public'},categories:[{id:categoryId}],
   options:[{title:'Default',values:['Default']}],
   variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:[{currency_code:'rub',amount:JSON.rawJSON(minorToRub(399999))}]}],
   sales_channels:[{id:channel.id}]
 });
-const product=(await admin('/admin/products',productBody('published'))).product;
+// Old read-side invariants intentionally include malformed historical data.
+ // Use a disposable CLI native workflow, not an HTTP exception to publication.
+async function legacyProduct(body){
+  const file=join(process.env.FLOWAY_TEST_MAIL_DIR,randomUUID()+'.legacy-catalog.json');
+  await writeFile(file,JSON.stringify(body),{mode:0o600,flag:'wx'});
+  try{
+    const childProcess=spawn('npm',['exec','--','medusa','exec','./src/scripts/seed-legacy-catalog-fixture.ts'],{env:{...process.env,FLOWAY_CI_LEGACY_FILE:file},stdio:'inherit',timeout:45000});
+    const code=await new Promise((resolve,reject)=>{childProcess.once('error',reject);childProcess.once('close',resolve)});
+    assert.equal(code,0,'legacy catalog fixture native workflow');
+    const {id}=JSON.parse(await readFile(file+'.result','utf8'));
+    return (await admin('/admin/products/'+id)).product;
+  }finally{await unlink(file).catch(()=>{});await unlink(file+'.result').catch(()=>{});}
+}
+const oldBody=productBody('published');
+delete oldBody.description;
+oldBody.thumbnail='https://example.invalid/fixture-native-thumbnail';
+oldBody.images=[{url:'https://example.invalid/fixture-native-image'}];
+const product=await legacyProduct(oldBody);
+const publishCandidate=productBody('published',true,child.id,'strict-publish');
+await request(a,'/admin/products',{method:'POST',token:staff,body:publishCandidate,expected:[400]});
+const strictDraft=(await admin('/admin/products',{...publishCandidate,status:'draft'})).product;
+assert.equal(strictDraft.status,'draft');
+await request(b,'/store/products/'+strictDraft.id+'?fields=id',{key,expected:[404]});
+await request(b,'/admin/products/'+strictDraft.id,{method:'POST',token:staff,body:{status:'published',metadata:{floway_visible:true}},expected:[400]});
+const invalidPrice=productBody('draft',false,child.id,'strict-invalid-price');
+invalidPrice.variants[0].prices=[{currency_code:'rub',amount:1.001}];
+await request(a,'/admin/products',{method:'POST',token:staff,body:invalidPrice,expected:[400]});
+const invalidSku=productBody('draft',false,child.id,'strict-invalid-sku');
+invalidSku.variants[0].sku='not-allowed';
+await request(b,'/admin/products',{method:'POST',token:staff,body:invalidSku,expected:[400]});
+const placeholderBytes=await sharp({create:{width:24,height:36,channels:3,background:'#567888'}}).png().toBuffer();
+const placeholder=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:placeholderBytes.toString('base64')},expected:[202]})).data;
+const placeholderWorker=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});
+assert.equal(placeholderWorker.status,0);
+assert.equal((await request(b,'/floway/staff/assets/'+placeholder.id,{token:staff})).data.state,'ready');
+await request(a,'/floway/staff/assets/product/'+strictDraft.id,{method:'POST',token:staff,body:{ids:[placeholder.id]}});
+const strictPublished=(await admin('/admin/products/'+strictDraft.id,{status:'published',metadata:{floway_visible:true}})).product;
+assert.equal(strictPublished.status,'published');
+await request(b,'/store/products/'+strictDraft.id+'?fields=id',{key});
+await request(a,'/floway/staff/assets/product/'+strictDraft.id,{method:'POST',token:staff,body:{ids:[]},expected:[409]});
+await request(b,'/admin/products/'+strictDraft.id,{method:'POST',token:staff,body:{description:''},expected:[400]});
+await request(a,'/admin/products/'+strictDraft.id,{method:'POST',token:staff,body:{metadata:{floway_catalog_v1:false}},expected:[400]});
+await admin('/admin/products/'+strictDraft.id,{status:'draft',metadata:{floway_visible:false}});
+await request(b,'/store/products/'+strictDraft.id+'?fields=id',{key,expected:[404]});
+console.log('PASS A-01 strict native draft, publication prerequisites, ready gallery and protected marker');
+async function readyProduct(body,photo=placeholder.id){
+  const created=(await admin('/admin/products',{...body,status:'draft'})).product;
+  await request(a,'/floway/staff/assets/product/'+created.id,{method:'POST',token:staff,body:{ids:[photo]}});
+  return (await admin('/admin/products/'+created.id,{status:'published',metadata:{floway_visible:body.metadata.floway_visible}})).product;
+}
 // Real native pre-workflow validation failures must not strand the shared gate.
 const missing='prod_'+randomUUID().replaceAll('-','');
 await request(a,'/admin/products/'+missing,{method:'POST',token:staff,body:{title:'Missing fixture'},expected:[404]});
@@ -176,8 +225,8 @@ assert.equal(omittedPersisted.variants[0].manage_inventory,false);
 await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,body:{variants:[{id:product.variants[0].id,manage_inventory:true}]},expected:[400]});
 console.log('PASS explicit tracking denied, omitted tracking normalized, persisted untracked variant');
 const draft=(await admin('/admin/products',productBody('draft'))).product;
-const hidden=(await admin('/admin/products',productBody('published',false,child.id,'hidden'))).product;
-const unavailable=(await admin('/admin/products',productBody('published',true,other.id,'disabled-category'))).product;
+const hidden=await readyProduct(productBody('published',false,child.id,'hidden'));
+const unavailable=await readyProduct(productBody('published',true,other.id,'disabled-category'));
 assert.ok(product.id && draft.id && hidden.id && unavailable.id);
 const queried=(await request(a,'/store/products?region_id='+region.id+'&fields=id,*variants.calculated_price',{key})).data.products;
 const visible=queried.find(p=>p.id===product.id);
@@ -375,7 +424,9 @@ console.log('PASS sanitized Store gallery projection, main image, ordered additi
    await interleavedRead('/store/products/'+product.id+'?fields=id,title',async()=>{
      await adminB('/admin/product-categories/'+root.id,{is_active:false});
      await adminB('/admin/products/'+product.id,{title:'Hidden revision '+suffix});
-     neverVisible=(await adminB('/admin/products',productBody('published',true,child.id,'never-visible'))).product;
+     const racingDraft=(await adminB('/admin/products',productBody('draft',true,child.id,'race-draft'))).product;
+     assert.equal(racingDraft.status,'draft');
+     neverVisible=await legacyProduct(productBody('published',true,child.id,'never-visible'));
    });
    await request(b,'/store/products/'+neverVisible.id+'?fields=id',{key,expected:[404]});
    await request(b,'/store/products/'+product.id+'?fields=id',{key,expected:[404]});
@@ -412,7 +463,7 @@ const multiBody=productBody('published',true,child.id,'m2-multi');
 multiBody.title=searchTitle+' несколько категорий % _ \\ —';
 multiBody.variants[0].sku='private-sku-'+suffix;
 multiBody.categories=[{id:child.id},{id:publicInitial[0].id},{id:other.id}];
-const multi=(await admin('/admin/products',multiBody)).product;
+const multi=await legacyProduct(multiBody);
 const storefront=spawn(process.execPath,['build'],{
   cwd:new URL('../../storefront/',import.meta.url),
   env:{...process.env,HOST:'127.0.0.1',PORT:'5173',MEDUSA_BACKEND_URL:a,MEDUSA_PUBLISHABLE_KEY:key,MEDUSA_REGION_ID:region.id,FLOWAY_SITE_ORIGIN:'https://shop.example.invalid',FLOWAY_INDEXABLE:'0'},
@@ -435,8 +486,7 @@ try {
   // until the prior hidden-category/404 checks have finished.
   const oneBody=productBody('published',true,child.id,'m2-one-photo');
   oneBody.title='Одна фотография '+suffix;
-  const onePhoto=(await admin('/admin/products',oneBody)).product;
-  await request(a,'/floway/staff/assets/product/'+onePhoto.id,{method:'POST',token:staff,body:{ids:[ordered[0]]}});
+  const onePhoto=await readyProduct(oneBody,ordered[0]);
   const browser=spawn(process.execPath,['tests/m2-browser-probe.mjs'],{env:{...process.env,FLOWAY_M2_PRODUCT:product.id,FLOWAY_M2_QUERY:searchTitle,FLOWAY_M2_CATEGORY:child.id,FLOWAY_M2_EMPTY_PRODUCT:multi.id,FLOWAY_M2_ONE_PRODUCT:onePhoto.id,FLOWAY_M2_IMAGES:JSON.stringify(ordered)},stdio:'inherit',timeout:120000});
   const browserStatus=await new Promise((resolve,reject)=>{browser.once('error',reject);browser.once('close',resolve)});
   assert.equal(browserStatus,0,'M2 actual browser probe');
@@ -447,7 +497,7 @@ try {
   for(let i=0;i<25;i++){
     const body=productBody('published',true,child.id,'m2-page-'+i);
     body.title=pagingTitle+' '+i;
-    const created=(await admin('/admin/products',body)).product;pagingIds.push(created.id);
+    const created=await readyProduct(body);pagingIds.push(created.id);
   }
   pagingIds.sort();
   for(let page=1;page<=2;page++){
@@ -467,9 +517,9 @@ try {
     {currency_code:'rub',amount:JSON.rawJSON(minorToRub(111111)),rules:{region_id:region.id}},
     {currency_code:'rub',amount:JSON.rawJSON(minorToRub(222222)),rules:{region_id:secondRegion.id}}
   ];
-  const priceProduct=(await admin('/admin/products',priceBody)).product;
+  const priceProduct=await legacyProduct(priceBody);
   const missingPriceBody=productBody('published',true,child.id,'m2-no-price');missingPriceBody.variants[0].prices=[];
-  const noPriceProduct=(await admin('/admin/products',missingPriceBody)).product;
+  const noPriceProduct=await legacyProduct(missingPriceBody);
   const setupDb=new pg.Client({connectionString:process.env.DATABASE_URL});await setupDb.connect();
   let originalStore;
   try{
