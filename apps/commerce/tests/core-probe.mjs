@@ -15,14 +15,26 @@ const a = 'http://127.0.0.1:9000', b = 'http://127.0.0.1:9001';
 const email = 'staff@example.invalid', password = process.env.FLOWAY_TEST_PASSWORD;
 assert.ok(password);
 const suffix = randomUUID();
-async function request(base, path, { method = 'GET', body, token, key, version, expected = [200] } = {}) {
+async function request(base, path, { method = 'GET', body, token, key, version, requestKey, expected = [200] } = {}) {
+  // Adapt existing HTTP fixtures to the mandatory preconditions, not a bypass.
+  // Never automatically replay a mutation. Explicit null exercises missing headers.
+  const mutation=method==='POST'&&(/^\/admin\/(products|product-categories)(\/[A-Za-z0-9_]+)?$/.test(path)||/^\/floway\/staff\/assets\/product\/prod_[A-Za-z0-9]+$/.test(path));
+  if(mutation&&token&&!expected.includes(403)){
+    if(version===undefined){
+      const epoch=await request(base,'/floway/staff/catalog/version',{token,expected:[200,503]});
+      if(epoch.status===503){assert.ok(expected.includes(409),'Unexpected busy catalog');version='0';}
+      else version=epoch.data.version;
+    }
+    if(requestKey===undefined)requestKey=randomUUID();
+  }
   const response = await fetch(base + path, {
     method, redirect: 'error', signal: AbortSignal.timeout(45000),
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       ...(token ? { authorization: 'Bearer ' + token } : {}),
       ...(key ? { 'x-publishable-api-key': key } : {}),
-      ...(version===undefined?{}:{'x-floway-catalog-version':version})
+      ...(version==null?{}:{'x-floway-catalog-version':version}),
+      ...(requestKey==null?{}:{'x-floway-request-key':requestKey})
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
@@ -140,6 +152,19 @@ await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version
 await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,version:'-1',body:{title:'Forbidden version'},expected:[400]});
 await admin('/admin/products/'+product.id,{title:product.title});
 console.log('PASS A-01 conditional native writes: two workers, one winner, stale replay and malformed epoch rejected');
+const onceEpoch=(await request(a,versionPath,{token:staff})).data.version;
+const onceKey=randomUUID(),onceBody={title:product.title};
+await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:null,body:onceBody,expected:[400]});
+await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,version:onceEpoch,requestKey:null,body:onceBody,expected:[400]});
+const once=(await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:onceEpoch,requestKey:onceKey,body:onceBody})).data;
+assert.equal(once.product.id,product.id);
+const afterOnce=(await request(b,versionPath,{token:staff})).data.version;
+const replay=(await request(b,'/admin/products/'+product.id,{method:'POST',token:staff,version:onceEpoch,requestKey:onceKey,body:onceBody,expected:[409]})).data;
+assert.deepEqual(replay,{code:'request_already_recorded',result:'success',entity:product.id});
+const mismatch=(await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:afterOnce,requestKey:onceKey,body:{title:'Forbidden reuse'},expected:[409]})).data;
+assert.equal(mismatch.code,'request_key_conflict');
+assert.equal((await request(b,versionPath,{token:staff})).data.version,afterOnce);
+console.log('PASS A-01 mandatory catalog epoch and durable request receipt, cross-worker replay and key mismatch');
 const tracked=productBody('draft',true,child.id,'tracked');
 tracked.variants[0].manage_inventory=true;
 await request(a,'/admin/products',{method:'POST',token:staff,body:tracked,expected:[400]});
@@ -303,6 +328,11 @@ await request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:s
 const ordered=[retry.id,upload.id];
 await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:ordered}});
 const staffReordered=(await request(b,staffGalleryPath,{token:reader})).data;
+await request(a,staffGalleryPath,{method:'POST',token:staff,version:null,body:{ids:ordered},expected:[400]});
+const galleryKey=randomUUID(),galleryBody={ids:ordered};
+await request(a,staffGalleryPath,{method:'POST',token:staff,version:staffReordered.version,requestKey:galleryKey,body:galleryBody});
+const galleryReplay=(await request(b,staffGalleryPath,{method:'POST',token:staff,version:staffReordered.version,requestKey:galleryKey,body:galleryBody,expected:[409]})).data;
+assert.deepEqual(galleryReplay,{code:'request_already_recorded',result:'success',entity:product.id});
 await request(a,staffGalleryPath,{method:'POST',token:staff,version:staffGallery.version,body:{ids:[upload.id]},expected:[409]});
 await request(b,staffGalleryPath,{method:'POST',token:staff,version:'not-a-version',body:{ids:[upload.id]},expected:[400]});
 assert.deepEqual(staffReordered.ids,ordered);assert.equal(staffReordered.primary,retry.id);

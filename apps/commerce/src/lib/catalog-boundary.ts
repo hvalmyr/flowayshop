@@ -2,7 +2,17 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import type {Database} from './floway-db';
 import {rows} from './floway-db';
+import type {CatalogRequest} from './catalog-request';
 export type NativeMutation={id:string;guarded:boolean};
+type RequestRecord={entity:string;result:string;hash:string};
+export async function previousCatalogRequest(db:Database,actor:string,request:CatalogRequest){
+  const [record]=await rows<RequestRecord>(db,"select entity,result,change->>'requestHash' as hash from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+  if(!record)return null;
+  if(record.hash!==request.hash)return {code:'request_key_conflict'};
+  // A replay never executes a workflow, even after offline reconciliation.
+  return {code:'request_already_recorded',result:record.result,entity:record.entity};
+}
+export function requestAudit(request?:CatalogRequest){return request?{requestKey:request.key,requestHash:request.hash}:{};}
 type Boundary={version:string;active:string|null};
 async function boundary(db:Database):Promise<Boundary>{
   const [row]=await rows<Boundary>(db,'select version::text,active from floway_core.catalog_boundary where id=1 for update');
@@ -12,15 +22,16 @@ async function boundary(db:Database):Promise<Boundary>{
 // Persist a pending record before native mutation. If the process crashes or the
 // connection closes prematurely, leave pending and fail closed. Never auto-clear
 // an uncertain native transaction based on elapsed time.
-export async function beginNativeMutation(db:Database,actor:string,action:string,entity:string,keys:string[],guarded:boolean,expectedVersion?:string):Promise<NativeMutation|null>{
+export async function beginNativeMutation(db:Database,actor:string,action:string,entity:string,keys:string[],guarded:boolean,expectedVersion?:string,request?:CatalogRequest):Promise<NativeMutation|null>{
   return db.transaction(async trx=>{
     if(guarded){
       const current=await boundary(trx);
       if(current.active||(expectedVersion!==undefined&&current.version!==expectedVersion))return null;
+      if(request&&await previousCatalogRequest(trx,actor,request))return null;
     }
     const id=randomUUID();
     await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,?,'pending',?::jsonb)",
-      [id,actor,action,entity,JSON.stringify({fields:keys})]);
+      [id,actor,action,entity,JSON.stringify({fields:keys,...requestAudit(request)})]);
     if(guarded)await trx.raw('update floway_core.catalog_boundary set active=? where id=1',[id]);
     return {id,guarded};
   });

@@ -2,8 +2,9 @@ import type {IAuthModuleService} from '@medusajs/framework/types';
 import {Modules,ContainerRegistrationKeys} from '@medusajs/framework/utils';
 import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNextFunction } from '@medusajs/framework/http';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {beginNativeMutation,finishNativeMutation,proveAvailable,startCatalogRead,catalogReadCurrent} from './catalog-boundary';
+import {beginNativeMutation,finishNativeMutation,proveAvailable,startCatalogRead,catalogReadCurrent,previousCatalogRequest} from './catalog-boundary';
 import {validCatalogVersion} from './catalog-version';
+import {validRequestKey,catalogRequest} from './catalog-request';
 import {snapshot} from './catalog-gate';
 import {validateProductDetailsWrite} from './product-details-write';
 import {categoryParentAllowed} from './category-structure';
@@ -80,11 +81,21 @@ export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,n
   if(expectedVersion!==undefined&&!validCatalogVersion(expectedVersion)){
     res.status(400).json({message:'Invalid catalog version'});return;
   }
-  let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true,expectedVersion);
+  const catalog=group==='products'||group==='product-categories';
+  const requestKey=req.headers['x-floway-request-key'];
+  if(catalog&&(!validCatalogVersion(expectedVersion)||!validRequestKey(requestKey))){
+    res.status(400).json({message:'Catalog version and request key required'});return;
+  }
+  const receipt=catalog&&validCatalogVersion(expectedVersion)&&validRequestKey(requestKey)
+    ?catalogRequest(requestKey,path,expectedVersion,req.validatedBody):undefined;
+  let operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true,expectedVersion,receipt);
   // A stale conditional edit must never be silently replayed against a new
-  // version. Keep M1 behavior for legacy calls without a precondition.
+  // version. Non-catalog M1 setup calls retain prior behavior.
   for(let i=0;expectedVersion===undefined&&!operation&&i<20;i++){await sleep(50);operation=await beginNativeMutation(db,auth.actor_id,group+'.write',entity,keys,true);}
-  if(!operation){res.status(409).json({message:'Catalog changed or mutation pending'});return;}
+  if(!operation){
+    const recorded=receipt?await previousCatalogRequest(db,auth.actor_id,receipt):null;
+    res.status(409).json(recorded??{message:'Catalog changed or mutation pending'});return;
+  }
   const pending=operation;
   // Until next() enters the native handler, no native write is possible. Capture
   // our validation responses and commit the proven no-op before sending them.
