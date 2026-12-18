@@ -207,6 +207,10 @@ try{
    await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');
    assert.equal(observedStatus,401,'Native browser response revoked formerly valid JWT');
    await stopObserve();observedBearer=null;
+   // Native staffBoundary rejects iat <= credential-update epoch seconds.
+   // As in the existing native password-reset probe, wait across that real
+   // timestamp boundary before issuing the next genuine MFA session.
+   await sleep(1100);
    await signInDraft();await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
  }
  async function categoryFields(expected){
