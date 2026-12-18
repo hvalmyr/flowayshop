@@ -99,3 +99,4 @@ Verified artifact metadata bound to exact runtime SHA; downloaded four ZIPs, rec
 ### Re-review gate
 Independently verify all six findings against the final runtime SHA/tree, each exact CI, downloaded proof, frozen M2 and the docs-only child. Original REJECT remains historical and unoverridden. Do not mark A-01 accepted or increase progress until independent ACCEPT plus owner visual approval; PR #4 remains draft and unmerged.
 
+Documentation history: first record 85e0cb9862095d43a00fe775badfeca6b7d32058 failed Foundation jobs 154896222256 and 154896245186 on the trailing blank line (git diff --check); corrected without runtime changes. A new exact CI is mandatory.
