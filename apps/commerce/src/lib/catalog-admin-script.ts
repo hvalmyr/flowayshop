@@ -1,0 +1,358 @@
+export const ADMIN_JS = String.raw`
+'use strict';
+const main=document.getElementById('main'),nav=document.getElementById('nav'),account=document.getElementById('account'),notice=document.getElementById('notice'),replay=document.getElementById('replay');
+const base='/floway/staff/catalog';
+let token='',role='',busy=false,view='login',query='',page=0,edit=null,photoIds=[],savedPhotoIds=[],photoURLs=[],pendingUpload=null,pendingRequest=null,formDirty=false,galleryDirty=false,epoch=null,categories=[],refreshCurrent=null;
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n};
+function append(parent,...children){for(const c of children)if(c)parent.append(c);return parent}
+function say(text,err=false){notice.textContent=text;notice.classList.toggle('error',err)}
+function clearPhotos(){for(const url of photoURLs)URL.revokeObjectURL(url);photoURLs=[]}
+function resetView(name){clearPhotos();main.replaceChildren();view=name;refreshCurrent=null;edit=null;photoIds=[];savedPhotoIds=[];pendingUpload=null;formDirty=false;galleryDirty=false}
+function button(text,action,cls='',id=''){const b=el('button',text,cls);b.type='button';if(id)b.id=id;b.addEventListener('click',()=>run(action));return b}
+function submit(text,id){const b=el('button',text,'primary');b.type='submit';b.id=id;return b}
+function panel(title,cls=''){const p=el('section',undefined,'panel '+cls);if(title)p.append(el('h2',title));return p}
+function field(parent,id,label,value='',type='text',opts={}){const l=el('label',label,'field');l.htmlFor=id;const n=el(type==='textarea'?'textarea':type==='select'?'select':'input');n.id=id;n.name=id;if(n.tagName==='INPUT')n.type=type;if(type!=='select')n.value=value??'';for(const [k,v] of Object.entries(opts)){if(k==='className')l.className+=' '+v;else if(v!==undefined)n[k]=v}append(l,n);parent.append(l);return n}
+function opt(select,value,label,selected=false){const n=el('option',label);n.value=value;n.selected=selected;select.append(n)}
+function check(parent,id,label,checked=false,disabled=false){const l=el('label',undefined,'check'),n=el('input');n.type='checkbox';n.id=id;n.checked=checked;n.disabled=disabled;append(l,n,el('span',label));parent.append(l);return n}
+function formSubmit(form,action){form.addEventListener('submit',e=>{e.preventDefault();run(action)})}
+function owner(){return role==='owner'}
+function confirmLeave(){return (!formDirty&&!galleryDirty&&!pendingUpload)||window.confirm('Есть несохранённые изменения или загрузка. Перейти без сохранения?')}
+function header(){
+ account.replaceChildren();nav.replaceChildren();nav.hidden=!role;
+ if(!role)return;
+ append(account,el('span',owner()?'Владелец':'Только чтение','tag'),button('Выйти',async()=>{if(confirmLeave()){logout();say('Вы вышли из интерфейса.')}}));
+ const products=button('Товары',async()=>{if(confirmLeave())await productsView('',0)},'', 'nav-products');
+ const cats=button('Категории',async()=>{if(confirmLeave())await categoriesView()},'', 'nav-categories');
+ products.setAttribute('aria-current',view.startsWith('product')?'page':'false');cats.setAttribute('aria-current',view.startsWith('category')?'page':'false');
+ append(nav,products,cats);
+}
+function logout(){token='';role='';pendingRequest=null;replay.replaceChildren();resetView('login');header();loginView()}
+class HttpError extends Error{constructor(status,data){super(data?.message||('HTTP '+status));this.status=status;this.data=data}}
+async function api(path,method='GET',body,auth=token,headers={}){
+ const r=await fetch(path,{method,headers:{...(auth?{Authorization:'Bearer '+auth}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(25000)});
+ const data=await r.json().catch(()=>null);
+ if(!r.ok)throw new HttpError(r.status,data);
+ if(!data||typeof data!=='object')throw Error('Некорректный ответ сервера');
+ return {data,version:r.headers.get('x-floway-catalog-version')};
+}
+function version(v){if(typeof v!=='string'||!/^(0|[1-9][0-9]*)$/.test(v))throw Error('Версия каталога недоступна');return v}
+function drawReplay(){
+ replay.replaceChildren();
+ if(!pendingRequest)return;
+ replay.append(button('Проверить предыдущую операцию',async()=>{
+   const p=pendingRequest;const result=await sendMutation(p);
+   say(result.replayed?'Операция уже выполнена; результат перечитан.':'Операция выполнена.');
+   if(result.entity&&p.path.includes('/products')&&!p.path.endsWith('/remove'))await productView(result.entity);
+   else if(refreshCurrent)await refreshCurrent();
+ },'','retry-operation'));
+ replay.append(el('p','Не повторяйте создание с новым ключом, пока результат предыдущей операции неизвестен.','muted'));
+}
+async function sendMutation(p){
+ try{
+   const r=await api(p.path,'POST',p.body,token,{'X-Floway-Catalog-Version':p.version,'X-Floway-Request-Key':p.key});
+   pendingRequest=null;drawReplay();return {...r.data,entity:r.data.product?.id||r.data.product_category?.id||r.data.id};
+ }catch(e){
+   if(e instanceof HttpError&&e.status===409&&e.data?.code==='request_already_recorded'){
+     if(e.data.result==='success'){pendingRequest=null;drawReplay();return {replayed:true,entity:e.data.entity}}
+     if(e.data.result==='rolled_back'){pendingRequest=null;drawReplay();throw Error('Предыдущая операция отклонена без записи. Обновите карточку.')}
+     drawReplay();throw Error('Результат операции требует сверки. Повторная запись заблокирована.');
+   }
+   if(e instanceof HttpError&&e.status<500){pendingRequest=null;drawReplay()}
+   else drawReplay();
+   throw e;
+ }
+}
+async function mutate(path,body,v=epoch){
+ if(!owner())throw Error('Только чтение');
+ if(pendingRequest)throw Error('Сначала проверьте предыдущую операцию');
+ const p={path,body,version:version(v),key:crypto.randomUUID()};
+ pendingRequest=p;
+ return sendMutation(p);
+}
+async function run(action){
+ if(busy)return;busy=true;main.setAttribute('aria-busy','true');say('');
+ const disabled=[...document.querySelectorAll('button:not(:disabled)')];disabled.forEach(b=>b.disabled=true);
+ try{await action()}catch(e){
+   if(e instanceof HttpError&&e.status===401&&role){logout();say('Сессия истекла. Войдите снова.',true)}
+   else if(e instanceof HttpError&&e.status===409)say('Конфликт или операция отклонена. '+(e.data?.message||e.data?.code||'Обновите данные.'),true);
+   else if(e instanceof HttpError&&e.status===503)say('Каталог временно недоступен. Повторите чтение.',true);
+   else say(e instanceof HttpError&&e.status>=500?'Сервер временно недоступен. Не повторяйте запись с новым ключом.':(e?.message||'Ошибка операции'),true);
+ }finally{busy=false;main.removeAttribute('aria-busy');disabled.forEach(b=>{if(b.isConnected)b.disabled=false})}
+}
+function loginView(){
+ resetView('login');header();const p=panel('Вход сотрудника','narrow');p.append(el('p','Отдельная учётная запись сотрудника. Двухфакторная аутентификация обязательна.','muted'));
+ const f=el('form'),email=field(f,'email','Email','','email',{required:true,autocomplete:'username'}),password=field(f,'password','Пароль','','password',{required:true,autocomplete:'current-password'});
+ const actions=el('div',undefined,'actions');actions.append(submit('Войти','login-submit'));f.append(actions);p.append(f);
+ formSubmit(f,async()=>{
+   let r;try{r=(await api('/auth/user/emailpass','POST',{email:email.value,password:password.value},'')).data}finally{password.value=''}
+   if(typeof r.token!=='string')throw Error('Вход не подтверждён');
+   token=r.token;
+   if(r.mfa_required&&r.mfa_challenge?.id){challengeView(r.mfa_challenge.id);return}
+   setupView();
+ });
+ p.append(button('Восстановление пароля',async()=>resetPasswordView(email.value)));
+ main.append(p);
+}
+function resetPasswordView(initial){
+ resetView('reset');const p=panel('Восстановление пароля','narrow'),f=el('form'),email=field(f,'reset-email','Email',initial,'email',{required:true});
+ f.append(submit('Запросить ссылку','reset-submit'));p.append(f);
+ formSubmit(f,async()=>{await api('/auth/user/emailpass/reset-password','POST',{identifier:email.value},'');say('Если доставка доступна, следуйте инструкции из письма.')});
+ p.append(button('Назад',async()=>logout()));main.append(p);
+}
+function challengeView(id){
+ resetView('challenge');const p=panel('Подтверждение входа','narrow'),f=el('form'),method=field(f,'mfa-method','Способ','','select');
+ opt(method,'totp','Код приложения');opt(method,'recovery_code','Резервный код');
+ const code=field(f,'mfa-code','Код','','password',{required:true,autocomplete:'one-time-code'});
+ f.append(submit('Подтвердить','mfa-submit'));p.append(f);
+ formSubmit(f,async()=>{let r;try{r=(await api('/auth/mfa/challenges/'+encodeURIComponent(id)+'/verify','POST',{method:method.value,code:code.value.trim()})).data}finally{code.value=''}
+   if(typeof r.token!=='string')throw Error('MFA не подтверждена');token=r.token;
+   role=(await api(base+'/session')).data.role;if(role!=='owner'&&role!=='catalog_reader'){logout();throw Error('Доступ к каталогу запрещён')}
+   await productsView('',0);
+ });
+ p.append(button('Отмена',async()=>logout()));main.append(p);
+}
+function setupView(){
+ resetView('setup');const p=panel('Настройка MFA','narrow');p.append(el('p','Для новой учётной записи настройте TOTP в приложении-аутентификаторе. Уже настроенный аккаунт должен пройти новый вход.','muted'));
+ p.append(button('Настроить TOTP',async()=>{
+   const r=(await api('/auth/mfa/factors','POST',{provider:'totp',label:'Floway catalog'})).data;
+   if(typeof r.secret!=='string'||!r.mfa_factor?.id)throw Error('Настройка недоступна');
+   p.replaceChildren(el('h2','Добавьте секрет в приложение'),el('pre',r.secret,'secret'));
+   const f=el('form'),code=field(f,'setup-code','Код приложения','','password',{required:true,autocomplete:'one-time-code'});
+   f.append(submit('Подтвердить настройку','setup-submit'));p.append(f);
+   formSubmit(f,async()=>{let result;try{result=(await api('/auth/mfa/factors/'+encodeURIComponent(r.mfa_factor.id)+'/verify','POST',{code:code.value.trim()})).data}finally{code.value=''}
+     token='';p.replaceChildren(el('h2','Сохраните резервные коды'),el('p','Коды показаны один раз. После сохранения войдите заново.'),el('pre',(result.recovery_codes||[]).join('\n'),'secret'),button('Я сохранил коды',async()=>logout()));
+   });
+ }));p.append(button('Назад',async()=>logout()));main.append(p);
+}
+async function getCategories(){
+ let rows=[],v=null,count=null;
+ for(let offset=0;offset<10000;offset+=100){
+   const r=await api('/admin/product-categories?limit=100&offset='+offset+'&fields=id,name,rank,parent_category_id,is_active,is_internal');
+   if(v===null){v=version(r.version);count=r.data.count}else if(r.version!==v||r.data.count!==count)throw new HttpError(503,{message:'Каталог изменился'});
+   if(!Array.isArray(r.data.product_categories)||!Number.isSafeInteger(count)||count>10000)throw Error('Список категорий недоступен');
+   rows.push(...r.data.product_categories);
+   if(rows.length>=count){if(rows.length!==count||new Set(rows.map(c=>c.id)).size!==rows.length)throw Error('Неполный список категорий');return {rows,version:v}}
+   if(r.data.product_categories.length!==100)throw Error('Неполный список категорий');
+ }
+ throw Error('Превышен размер каталога');
+}
+function sortedCats(rows){return [...rows].sort((a,b)=>(a.rank??0)-(b.rank??0)||String(a.name).localeCompare(String(b.name),'ru'))}
+function effective(c,rows){return c.is_active===true&&c.is_internal===false&&(!c.parent_category_id||rows.some(p=>p.id===c.parent_category_id&&!p.parent_category_id&&p.is_active===true&&p.is_internal===false))}
+function catLabel(c,rows){const p=rows.find(x=>x.id===c.parent_category_id);return (p?p.name+' / ':'')+c.name}
+async function productsView(q=query,p=page){
+ resetView('products');header();query=q;page=p;main.append(el('h1','Товары'));
+ const toolbar=el('form',undefined,'toolbar'),search=field(toolbar,'search','Поиск по названию',q,'search',{maxLength:120});
+ append(toolbar,submit('Найти','search-submit'),button('Обновить',async()=>productsView(query,page),'','refresh-products'));
+ if(owner())toolbar.append(button('Новый товар',async()=>productView(null),'primary','new-product'));
+ main.append(toolbar);formSubmit(toolbar,async()=>productsView(search.value.trim(),0));
+ const pBox=panel();pBox.append(el('p','Загрузка товаров…','muted'));main.append(pBox);
+ refreshCurrent=()=>productsView(query,page);
+ try{
+   const r=await api('/admin/products?limit=24&offset='+p*24+'&fields=id,title,status,metadata'+(q?'&q='+encodeURIComponent(q):''));
+   epoch=version(r.version);
+   if(!Array.isArray(r.data.products)||!Number.isSafeInteger(r.data.count))throw Error('Список товаров недоступен');
+   pBox.replaceChildren(el('p','Всего: '+r.data.count,'muted'));
+   const rows=el('div',undefined,'list');
+   for(const item of r.data.products){
+     const row=el('div',undefined,'record'),title=button(item.title||'Без названия',async()=>productView(item.id),'title');
+     title.dataset.productId=item.id;
+     append(row,title,el('span',item.status==='draft'?'Черновик':item.metadata?.floway_visible===true?'Опубликован · включён':'Скрыт','tag'));rows.append(row);
+   }
+   if(!r.data.products.length)rows.append(el('p','Товары не найдены.','muted'));
+   pBox.append(rows);
+   const actions=el('div',undefined,'actions'),prev=button('Назад',async()=>productsView(q,p-1)),next=button('Далее',async()=>productsView(q,p+1));
+   prev.disabled=p===0;next.disabled=(p+1)*24>=r.data.count;append(actions,prev,el('span','Страница '+(p+1),'muted'),next);pBox.append(actions);
+ }catch(e){pBox.replaceChildren(el('p','Не удалось загрузить список.','error'),button('Повторить',async()=>productsView(q,p),'','retry-list'));throw e}
+}
+function minor(value){
+ const s=String(value).trim().replace(',','.');
+ if(!/^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$/.test(s)||s.length>19)throw Error('Введите цену в рублях, не более двух знаков после запятой.');
+ const parts=s.split('.'),n=BigInt(parts[0])*100n+BigInt((parts[1]||'').padEnd(2,'0'));
+ if(n<=0n||n>BigInt(Number.MAX_SAFE_INTEGER))throw Error('Недопустимая цена');
+ return Number(n);
+}
+function major(n){const k=BigInt(n);return String(k/100n)+'.'+String(k%100n).padStart(2,'0')}
+function nativeAmount(n){const value=Number(major(n));if(minor(String(value))!==n)throw Error('Цена не представима точно');return value}
+function optionalInt(input,max){const s=input.value.trim();if(!s)return undefined;if(!/^[1-9][0-9]*$/.test(s)||!Number.isSafeInteger(Number(s))||Number(s)>max)throw Error('Недопустимое числовое поле');return Number(s)}
+const productFields='id,title,status,description,metadata,origin_country,collection_id,categories.id,variants.id,variants.title,variants.manage_inventory,*variants.prices,variants.prices.price_rules.value,variants.prices.price_rules.attribute,sales_channels.id';
+async function productView(id){
+ resetView('product-detail');header();main.append(el('h1',id?'Карточка товара':'Новый товар'));
+ refreshCurrent=()=>productView(id);
+ const actions=el('div',undefined,'actions');append(actions,button('К списку',async()=>{if(confirmLeave())await productsView(query,page)}),button('Обновить карточку',async()=>{if(confirmLeave())await productView(id)},'','refresh-product'));main.append(actions);
+ const p=panel();p.append(el('p','Загрузка карточки…','muted'));main.append(p);
+ try{
+   const c=await getCategories();categories=c.rows;epoch=c.version;
+   let product=null,gallery={ids:[],version:c.version},channels=[];
+   if(id){
+     const r=await api('/admin/products/'+encodeURIComponent(id)+'?fields='+encodeURIComponent(productFields));
+     gallery=(await api('/floway/staff/assets/product/'+encodeURIComponent(id))).data;
+     if(r.version!==epoch||gallery.version!==epoch)throw new HttpError(503,{message:'Каталог изменился'});
+     product=r.data.product;if(!product||product.id!==id||!Array.isArray(gallery.ids))throw Error('Карточка недоступна');
+   }else{
+     const r=await api('/admin/sales-channels?limit=100&fields=id,name');
+     if(!Array.isArray(r.data.sales_channels)||r.data.count>100)throw Error('Каналы продаж недоступны');
+     channels=r.data.sales_channels;
+   }
+   edit=product;photoIds=[...gallery.ids];savedPhotoIds=[...gallery.ids];
+   const d=product?.metadata?.floway_details||{},v=product?.variants?.[0],prices=v?.prices||[];
+   const complex=!!product&&((product.variants||[]).length!==1||prices.length>1||prices.some(x=>x.currency_code!=='rub'||x.min_quantity!=null||x.max_quantity!=null||Object.keys(x.rules||{}).length));
+   const readonly=!owner()||complex;
+   p.replaceChildren(el('p',id?(product.status==='published'?'Опубликован':'Черновик')+' · '+(product.metadata?.floway_visible===true?'видимость включена':'видимость выключена'):'Сначала сохраните черновик, затем добавьте фотографии.','tag'));
+   if(complex)p.append(el('p','Историческая карточка со сложными ценами или вариантами: обычное редактирование отключено, чтобы не потерять данные.','muted'));
+   if(!owner())p.append(el('p','У вас доступ только к просмотру.','muted'));
+   const f=el('form',undefined,'grid');
+   const title=field(f,'product-title','Название',product?.title||'','text',{required:true,maxLength:300,disabled:readonly,className:'full'});
+   const price=field(f,'product-price','Цена, ₽',prices.length===1?String(prices[0].amount):'','text',{inputMode:'decimal',disabled:readonly});
+   const old=field(f,'product-old-price','Старая цена, ₽',d.oldPriceMinor?major(d.oldPriceMinor):'','text',{inputMode:'decimal',disabled:readonly});
+   const description=field(f,'product-description','Описание',product?.description||'','textarea',{maxLength:10000,disabled:readonly,className:'full'});
+   const composition=field(f,'product-composition','Состав',d.composition||'','textarea',{maxLength:10000,disabled:readonly,className:'full'});
+   const unit=field(f,'product-unit','Единица продажи',d.unit||'','text',{maxLength:80,disabled:readonly});
+   const country=field(f,'product-country','Страна (код ISO, например RU)',product?.origin_country||'','text',{maxLength:2,disabled:readonly});
+   const length=field(f,'product-length','Длина стебля, см',d.stemLengthCm??'','text',{inputMode:'numeric',disabled:readonly});
+   const count=field(f,'product-count','Стеблей в пачке',d.stemCount??'','text',{inputMode:'numeric',disabled:readonly});
+   const fs=el('fieldset',undefined,'full');fs.append(el('legend','Категории'));
+   const currentIds=new Set((product?.categories||[]).map(x=>x.id)),checks=[];
+   for(const cat of sortedCats(categories)){
+     const n=check(fs,'cat-'+cat.id,catLabel(cat,categories)+(effective(cat,categories)?'':' · скрыта'),currentIds.has(cat.id),readonly);
+     checks.push([cat.id,n]);
+   }
+   if(!categories.length)fs.append(el('p','Нет категорий. Создайте категорию.','muted'));f.append(fs);
+   let channel=null;
+   if(!id){channel=field(f,'product-channel','Канал продаж','','select',{required:true,disabled:readonly,className:'full'});opt(channel,'','Выберите канал');for(const c of channels)opt(channel,c.id,c.name,channels.length===1)}
+   if(product?.collection_id)f.append(el('p','Коллекция сохранена: '+product.collection_id,'muted full'));
+   else f.append(el('p','Выбор коллекций будет доступен в отдельном разделе управления.','muted full'));
+   if(!readonly){const a=el('div',undefined,'actions full');a.append(submit('Сохранить '+(id?'карточку':'черновик'),'save-product'));f.append(a)}
+   p.append(f);
+   f.addEventListener('input',()=>{formDirty=true});f.addEventListener('change',()=>{formDirty=true});
+   formSubmit(f,async()=>{
+     if(readonly)return;if(galleryDirty||pendingUpload)throw Error('Сначала сохраните или отмените изменения фотографий');
+     const priceMinor=price.value.trim()?minor(price.value):null;
+     const details={};
+     if(composition.value.trim()||unit.value.trim()||old.value.trim()||length.value.trim()||count.value.trim()){
+       if(!composition.value.trim()||!unit.value.trim())throw Error('Заполните состав и единицу продажи');
+       details.composition=composition.value.trim();details.unit=unit.value.trim();
+       if(old.value.trim()){details.oldPriceMinor=minor(old.value);if(priceMinor!==null&&details.oldPriceMinor<=priceMinor)throw Error('Старая цена должна быть выше текущей')}
+       const l=optionalInt(length,1000),c=optionalInt(count,10000);if(l!==undefined)details.stemLengthCm=l;if(c!==undefined)details.stemCount=c;
+     }else if(d.composition)throw Error('Состав и единицу нельзя очистить одновременно; заполните данные');
+     const origin=country.value.trim().toLowerCase();if(origin&&!/^[a-z]{2}$/.test(origin))throw Error('Введите двухбуквенный код страны');
+     const metadata=Object.keys(details).length?{floway_details:details}:{};
+     const body={title:title.value.trim(),description:description.value.trim(),origin_country:origin||null,categories:checks.filter(x=>x[1].checked).map(x=>({id:x[0]})),metadata};
+     if(!id){
+       if(!channel?.value)throw Error('Выберите канал продаж');
+       Object.assign(body,{status:'draft',handle:'floway-'+crypto.randomUUID(),sales_channels:[{id:channel.value}],options:[{title:'Default',values:['Default']}],variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:priceMinor===null?[]:[{currency_code:'rub',amount:nativeAmount(priceMinor)}]}]});
+     }else{
+       const prior=prices.length===1?minor(String(prices[0].amount)):null;
+       if(priceMinor!==prior)body.variants=[{id:v.id,title:v.title||'Default',manage_inventory:false,prices:priceMinor===null?[]:[{...(prices[0]?.id?{id:prices[0].id}:{}),currency_code:'rub',amount:nativeAmount(priceMinor)}]}];
+     }
+     const result=await mutate(id?'/admin/products/'+id:'/admin/products',body);
+     const nextId=result.product?.id||result.entity;if(!nextId)throw Error('Не получен ID товара');
+     formDirty=false;await productView(nextId);say('Карточка сохранена.');
+   });
+   if(id){
+     if(owner()){
+       const controls=el('div',undefined,'actions');
+       const clean=()=>{if(formDirty||galleryDirty||pendingUpload)throw Error('Сначала сохраните изменения карточки и фотографий')};
+       if(product.status==='draft')controls.append(button('Опубликовать',async()=>{clean();if(!confirm('Опубликовать товар и включить видимость?'))return;await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}});await productView(id);say('Товар опубликован.')},'primary','publish-product'));
+       else{
+         controls.append(button(product.metadata?.floway_visible===true?'Выключить видимость':'Включить видимость',async()=>{clean();await mutate('/admin/products/'+id,{metadata:{floway_visible:product.metadata?.floway_visible!==true}});await productView(id);say('Видимость изменена.')},'','toggle-product'));
+         controls.append(button('Снять с публикации',async()=>{clean();if(!confirm('Перевести товар в черновик?'))return;await mutate('/admin/products/'+id,{status:'draft',metadata:{floway_visible:false}});await productView(id);say('Товар снят с публикации.')},'','unpublish-product'));
+       }
+       controls.append(button('Дублировать в черновик',async()=>{clean();const r=await mutate(base+'/products/'+id+'/duplicate',{});const nextId=r.product?.id||r.entity;await productView(nextId);say('Создан отдельный черновик.'+(r.skippedPhotos?' Часть фото нужно выбрать заново.':''))},'','duplicate-product'));
+       p.append(controls);
+     }
+     const g=panel('Фотографии');g.id='gallery-panel';main.append(g);renderGallery(g,id);
+   }
+ }catch(e){p.replaceChildren(el('p','Не удалось загрузить карточку.','error'),button('Повторить',async()=>productView(id)));throw e}
+}
+function renderGallery(g,id){
+ clearPhotos();g.replaceChildren(el('h2','Фотографии'));
+ g.append(el('p','Первая фотография — основная. Только готовые обработанные изображения.','muted'));
+ const list=el('div',undefined,'gallery');list.id='photo-list';
+ photoIds.forEach((photo,i)=>{
+   const tile=el('div',undefined,'photo'),img=el('img');img.alt=i===0?'Основная фотография':'Фото '+(i+1);
+   const path=savedPhotoIds.includes(photo)?'/floway/staff/assets/product/'+id+'/'+photo+'/preview':'/floway/staff/assets/'+photo+'/preview';
+   const activeToken=token;
+   fetch(path,{headers:{Authorization:'Bearer '+activeToken},credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000)}).then(async r=>{if(!r.ok||r.headers.get('content-type')!=='image/webp')throw Error();const url=URL.createObjectURL(await r.blob());if(!img.isConnected||activeToken!==token){URL.revokeObjectURL(url);return}photoURLs.push(url);img.src=url}).catch(()=>{if(img.isConnected){img.replaceWith(el('p','Фото недоступно. Обновите карточку.','muted'))}});
+   append(tile,img,el('p',i===0?'Основная':'Дополнительная '+i,'muted'));
+   if(owner()){
+     const a=el('div',undefined,'actions');
+     const move=(to)=>{if(formDirty)throw Error('Сначала сохраните карточку');const [p]=photoIds.splice(i,1);photoIds.splice(to,0,p);galleryDirty=true;renderGallery(g,id)};
+     const up=button('↑',async()=>move(i-1));up.setAttribute('aria-label','Переместить фото '+(i+1)+' выше');up.disabled=i===0;
+     const down=button('↓',async()=>move(i+1));down.setAttribute('aria-label','Переместить фото '+(i+1)+' ниже');down.disabled=i===photoIds.length-1;
+     append(a,up,down,button('Основная',async()=>move(0)),button('Убрать',async()=>{if(formDirty)throw Error('Сначала сохраните карточку');photoIds.splice(i,1);galleryDirty=true;renderGallery(g,id)}));tile.append(a);
+   }
+   list.append(tile);
+ });
+ if(!photoIds.length)list.append(el('p','Фотографий пока нет.','muted'));g.append(list);
+ if(!owner())return;
+ const f=el('form',undefined,'toolbar'),file=field(f,'photo-file','Добавить фото','','file',{accept:'image/jpeg,image/png,image/webp',required:true,disabled:!!pendingUpload});
+ const upload=submit('Загрузить','upload-photo');upload.disabled=!!pendingUpload;f.append(upload);g.append(f);
+ formSubmit(f,async()=>{
+   if(formDirty)throw Error('Сначала сохраните карточку');if(photoIds.length>=50)throw Error('Галерея заполнена');
+   const selected=file.files?.[0];if(!selected||selected.size>20*1024*1024)throw Error('Выберите JPEG, PNG или WebP до 20 МБ');
+   const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(selected)});
+   const r=(await api('/floway/staff/assets','POST',{data})).data;
+   pendingUpload={id:r.id,state:r.state};renderGallery(g,id);await pollUpload(g,id);
+ });
+ if(pendingUpload){
+   const state=el('p','Обработка: '+pendingUpload.state,'tag');state.id='upload-state';g.append(state);
+   g.append(button('Проверить обработку',async()=>pollUpload(g,id),'','check-upload'));
+   if(pendingUpload.state==='failed')g.append(button('Повторить обработку',async()=>{await api('/floway/staff/assets/'+pendingUpload.id+'/retry','POST',{});pendingUpload.state='staged';await pollUpload(g,id)},'','retry-upload'));
+   g.append(button('Отменить выбор',async()=>{pendingUpload=null;renderGallery(g,id)}));
+ }
+ const actions=el('div',undefined,'actions'),save=button('Сохранить фотографии',async()=>{
+   if(formDirty)throw Error('Сначала сохраните карточку');if(pendingUpload)throw Error('Дождитесь обработки или отмените выбор');
+   await mutate('/floway/staff/assets/product/'+id,{ids:[...photoIds]});
+   galleryDirty=false;await productView(id);say('Фотографии сохранены.');
+ },'primary','save-gallery');
+ save.disabled=!galleryDirty;append(actions,save,button('Отменить изменения фото',async()=>{photoIds=[...savedPhotoIds];galleryDirty=false;pendingUpload=null;renderGallery(g,id)}));g.append(actions);
+}
+async function pollUpload(g,id){
+ if(!pendingUpload)return;
+ for(let i=0;i<30;i++){
+   const r=(await api('/floway/staff/assets/'+pendingUpload.id)).data;pendingUpload.state=r.state;
+   if(r.state==='ready'){if(!photoIds.includes(r.id)){photoIds.push(r.id);galleryDirty=true}pendingUpload=null;renderGallery(g,id);say('Фото готово. Сохраните галерею.');return}
+   if(r.state==='failed'){renderGallery(g,id);say('Обработка не завершена. Повторите только доступную операцию. ',true);return}
+   const state=document.getElementById('upload-state');if(state)state.textContent='Обработка: '+r.state+' · попытки '+r.job?.attempts;
+   await new Promise(resolve=>setTimeout(resolve,500));
+ }
+ renderGallery(g,id);say('Фото ещё обрабатывается. Проверьте статус позже.');
+}
+async function categoriesView(){
+ resetView('categories');header();main.append(el('h1','Категории и подкатегории'));
+ const p=panel();p.append(el('p','Загрузка категорий…','muted'));main.append(p);refreshCurrent=categoriesView;
+ const a=el('div',undefined,'actions');append(a,button('Обновить',categoriesView,'','refresh-categories'));if(owner())a.append(button('Новая категория',async()=>categoryView(null),'primary','new-category'));main.prepend(a);
+ try{
+   const r=await getCategories();categories=r.rows;epoch=r.version;p.replaceChildren();
+   const roots=sortedCats(categories.filter(x=>!x.parent_category_id)),seen=new Set();
+   function row(c,child=false){seen.add(c.id);const r=el('div',undefined,'record'+(child?' child':'')),b=button(c.name,async()=>categoryView(c.id),'title');b.dataset.categoryId=c.id;append(r,b,el('span',(c.is_active?'Включена':'Выключена')+(effective(c,categories)?'':' · скрыта на витрине')+' · '+(c.rank??0),'tag'));p.append(r)}
+   for(const root of roots){row(root);for(const child of sortedCats(categories.filter(x=>x.parent_category_id===root.id)))row(child,true)}
+   for(const c of categories.filter(x=>!seen.has(x.id)))row(c,true);
+   if(!categories.length)p.append(el('p','Категорий пока нет.','muted'));
+ }catch(e){p.replaceChildren(el('p','Не удалось загрузить категории.','error'),button('Повторить',categoriesView));throw e}
+}
+async function categoryView(id){
+ resetView('category-detail');header();main.append(el('h1',id?'Категория':'Новая категория'));
+ main.append(button('К категориям',async()=>{if(confirmLeave())await categoriesView()}));
+ refreshCurrent=()=>categoryView(id);
+ const r=await getCategories();categories=r.rows;epoch=r.version;
+ const current=id?categories.find(c=>c.id===id):null;if(id&&!current)throw Error('Категория не найдена');
+ const p=panel(),f=el('form',undefined,'grid'),readonly=!owner();
+ const name=field(f,'category-name','Название',current?.name||'','text',{required:true,maxLength:300,disabled:readonly,className:'full'});
+ const parent=field(f,'category-parent','Родитель','','select',{disabled:readonly});
+ opt(parent,'','Нет (верхний уровень)',!current?.parent_category_id);
+ for(const c of sortedCats(categories.filter(c=>!c.parent_category_id&&c.id!==id)))opt(parent,c.id,c.name,c.id===current?.parent_category_id);
+ const rank=field(f,'category-rank','Порядок',String(current?.rank??0),'number',{min:0,step:1,required:true,disabled:readonly});
+ const active=check(f,'category-active','Включена',current?.is_active??false,readonly);
+ if(!readonly)f.append(submit('Сохранить категорию','save-category'));
+ p.append(f);main.append(p);f.addEventListener('input',()=>formDirty=true);f.addEventListener('change',()=>formDirty=true);
+ formSubmit(f,async()=>{
+   const order=Number(rank.value);if(!Number.isSafeInteger(order)||order<0)throw Error('Порядок должен быть целым неотрицательным числом');
+   const body={name:name.value.trim(),parent_category_id:parent.value||null,rank:order,is_active:active.checked,...(!id?{handle:'floway-'+crypto.randomUUID(),is_internal:false}:{})};
+   const result=await mutate(id?'/admin/product-categories/'+id:'/admin/product-categories',body);
+   formDirty=false;await categoryView(result.product_category?.id||result.entity);say('Категория сохранена.');
+ });
+ if(id&&owner())p.append(button('Удалить категорию',async()=>{if(formDirty)throw Error('Сначала сохраните изменения');if(!confirm('Удалить категорию? Связанные категории и товары защищены.'))return;await mutate(base+'/categories/'+id+'/remove',{});await categoriesView();say('Категория удалена.')},'danger','remove-category'));
+}
+loginView();
+`;
