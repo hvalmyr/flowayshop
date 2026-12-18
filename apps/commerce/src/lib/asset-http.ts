@@ -1,6 +1,6 @@
 import type { MedusaRequest,MedusaResponse,AuthenticatedMedusaRequest } from '@medusajs/framework/http';
 import {ContainerRegistrationKeys} from '@medusajs/framework/utils';
-import {flowayDb} from './floway-db';
+import {flowayDb,rows} from './floway-db';
 import {stageAsset,assetId,orderedAssets,replaceAssets,findPublicAsset,inspectAsset,retryAsset} from './core-assets';
 import {decodeUpload} from './image-codec';
 import {localS3} from './asset-store';
@@ -55,6 +55,58 @@ export async function publicAsset(req:MedusaRequest,res:MedusaResponse){
   const db=flowayDb(req.scope),version=await startCatalogRead(db);
   if(version===null){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
   const asset=await findPublicAsset(db,req.params.id,await snapshot(req,true));
+  if(!asset){res.status(404).json({message:'Not found'});return;}
+  const bytes=await localS3().get(asset.derivative_key);
+  if(!await catalogReadCurrent(db,version)){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
+  res.setHeader('Content-Type','image/webp');res.send(bytes);
+}
+
+type PreviewAsset={derivative_key:string};
+const validProductId=(id:unknown):id is string=>typeof id==='string'&&/^prod_[A-Za-z0-9]+$/.test(id);
+function previewHeaders(res:MedusaResponse){
+  res.setHeader('Cache-Control','private, no-store');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; sandbox");
+}
+async function productExists(req:MedusaRequest,id:string){
+  const query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
+  const result=await query.graph({entity:'product',fields:['id'],filters:{id}});
+  return result.data.length===1&&(result.data[0] as {id?:string}).id===id;
+}
+// Owner can preview an unattached ready upload, but never another owner's upload,
+// quarantined original or failed derivative. The existing staff boundary checks MFA.
+export async function staffAssetPreview(req:MedusaRequest,res:MedusaResponse){
+  previewHeaders(res);
+  const id=req.params.id;
+  if(!assetId(id)){res.status(404).json({message:'Not found'});return;}
+  const [asset]=await rows<PreviewAsset>(flowayDb(req.scope),"select derivative_key from floway_core.asset where id=? and owner=? and state='ready'",[id,actor(req)]);
+  if(!asset){res.status(404).json({message:'Not found'});return;}
+  const bytes=await localS3().get(asset.derivative_key);
+  res.setHeader('Content-Type','image/webp');res.send(bytes);
+}
+// Staff catalog reads include drafts and hidden products. No raw metadata or storage keys.
+export async function staffGallery(req:MedusaRequest,res:MedusaResponse){
+  previewHeaders(res);
+  const id=req.params.id,db=flowayDb(req.scope);
+  if(!validProductId(id)){res.status(404).json({message:'Not found'});return;}
+  const version=await startCatalogRead(db);
+  if(version===null){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
+  if(!await productExists(req,id)){res.status(404).json({message:'Not found'});return;}
+  const ids=await orderedAssets(db,id);
+  if(!await catalogReadCurrent(db,version)){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
+  res.json({ids,primary:ids[0]??null,version});
+}
+// Reader may only retrieve derivatives actually linked to the requested existing
+// product. The common read fence also detects a concurrent gallery unlink.
+export async function staffProductAssetPreview(req:MedusaRequest,res:MedusaResponse){
+  previewHeaders(res);
+  const id=req.params.id,photoId=req.params.assetId,db=flowayDb(req.scope);
+  if(!validProductId(id)||!assetId(photoId)){res.status(404).json({message:'Not found'});return;}
+  const version=await startCatalogRead(db);
+  if(version===null){res.status(503).json({message:'Catalog temporarily unavailable'});return;}
+  if(!await productExists(req,id)){res.status(404).json({message:'Not found'});return;}
+  const [asset]=await rows<PreviewAsset>(db,`select a.derivative_key from floway_core.product_asset pa join floway_core.asset a on a.id=pa.asset_id
+    where pa.product_id=? and pa.asset_id=? and a.state='ready'`,[id,photoId]);
   if(!asset){res.status(404).json({message:'Not found'});return;}
   const bytes=await localS3().get(asset.derivative_key);
   if(!await catalogReadCurrent(db,version)){res.status(503).json({message:'Catalog temporarily unavailable'});return;}

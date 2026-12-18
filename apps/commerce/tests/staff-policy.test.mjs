@@ -14,3 +14,23 @@ test('settings manager confined to typed settings',()=>{
   assert.equal(permitted('settings_manager','POST','/admin/products'),false);
   assert.equal(permitted('settings_manager','POST','/floway/staff/settings/unknown'),false);
 });
+
+test('A-01 staff image reads are method and role scoped',()=>{
+  const id='12345678-1234-1234-1234-123456789abc';
+  const own='/floway/staff/assets/'+id+'/preview';
+  const gallery='/floway/staff/assets/product/prod_abc';
+  const linked=gallery+'/'+id+'/preview';
+  for(const path of [own,gallery,linked]){
+    assert.equal(permitted('owner','GET',path),true);
+    assert.equal(permitted('settings_manager','GET',path),false);
+    assert.equal(permitted('catalog_reader','POST',path),false);
+    assert.equal(permitted('owner','DELETE',path),false);
+    assert.equal(permitted('owner','GET',path+'/'),false);
+  }
+  assert.equal(permitted('catalog_reader','GET',own),false);
+  assert.equal(permitted('catalog_reader','GET',gallery),true);
+  assert.equal(permitted('catalog_reader','GET',linked),true);
+  assert.equal(permitted('owner','POST',own),false);
+  assert.equal(permitted('owner','POST',linked),false);
+  assert.equal(permitted('owner','GET',gallery+'/not-a-uuid/preview'),false);
+});

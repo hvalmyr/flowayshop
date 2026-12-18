@@ -1,1 +1,1 @@
-export { updateGallery as POST } from '../../../../../../lib/asset-http';
+export { updateGallery as POST, staffGallery as GET } from '../../../../../../lib/asset-http';

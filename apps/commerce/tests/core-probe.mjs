@@ -87,6 +87,13 @@ console.log('PASS persisted initial categories and repeated seed');
 const root=(await admin('/admin/product-categories',{name:'Enabled '+suffix,handle:'enabled-'+suffix,is_active:true,is_internal:false})).product_category;
 const child=(await admin('/admin/product-categories',{name:'Child '+suffix,handle:'child-'+suffix,parent_category_id:root.id,is_active:true,is_internal:false})).product_category;
 const other=(await admin('/admin/product-categories',{name:'Disabled '+suffix,handle:'disabled-'+suffix,is_active:false,is_internal:false})).product_category;
+// A-01: structural rejection is pre-native and must not strand the gate.
+await request(a,'/admin/product-categories',{method:'POST',token:staff,body:{name:'Forbidden third level '+suffix,parent_category_id:child.id},expected:[400]});
+await request(b,'/admin/product-categories/'+root.id,{method:'POST',token:staff,body:{parent_category_id:other.id},expected:[400]});
+await request(a,'/admin/product-categories/'+child.id,{method:'POST',token:staff,body:{parent_category_id:child.id},expected:[400]});
+await request(b,'/admin/product-categories/'+root.id,{method:'POST',token:staff,body:{parent_category_id:child.id},expected:[400]});
+await admin('/admin/product-categories/'+child.id,{name:child.name});
+console.log('PASS A-01 native category depth and cycle rejection');
 const productBody = (status, visible=true, categoryId=child.id, label=status) => ({
   title:'Fixture '+suffix+' '+label,status,handle:suffix+'-'+label,
   thumbnail:'https://example.invalid/fixture-native-thumbnail',images:[{url:'https://example.invalid/fixture-native-image'}],
@@ -190,6 +197,14 @@ console.log('PASS native catalog mutation audit and persisted availability evide
 const uploadBytes=await sharp({create:{width:32,height:48,channels:3,background:'#24553a'}}).jpeg().withMetadata().toBuffer();
 const upload=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:uploadBytes.toString('base64')},expected:[202]})).data;
 assert.equal(upload.state,'staged');
+const previewPath='/floway/staff/assets/'+upload.id+'/preview';
+const staffGalleryPath='/floway/staff/assets/product/'+product.id;
+const linkedPreview=staffGalleryPath+'/'+upload.id+'/preview';
+await request(a,previewPath,{token:staff,expected:[404]});
+await request(a,previewPath,{expected:[401,403]});
+await request(a,previewPath,{token:reader,expected:[403]});
+assert.deepEqual((await request(a,staffGalleryPath,{token:reader})).data.ids,[]);
+await request(a,linkedPreview,{token:reader,expected:[404]});
 const actorId=JSON.parse(Buffer.from(staff.split('.')[1],'base64url').toString('utf8')).actor_id;
 assert.equal(typeof actorId,'string');
 const digest=x=>createHash('sha256').update(x).digest('hex');
@@ -208,9 +223,31 @@ await sleep(2500);
 const resumed=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});
 assert.equal(resumed.status,0);
 assert.equal((await request(b,'/floway/staff/assets/'+upload.id,{token:staff})).data.state,'ready');
+async function assertStaffPreview(base,path,token){
+  const response=await fetch(base+path,{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('content-type'),'image/webp');
+  assert.match(response.headers.get('cache-control')??'',/no-store/);
+  assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+  const metadata=await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+  assert.equal(metadata.format,'webp');assert.equal(metadata.exif,undefined);
+}
+await assertStaffPreview(b,previewPath,staff);
+await request(b,linkedPreview,{token:reader,expected:[404]});
 await request(b,'/floway/images/'+upload.id,{expected:[404]});
 const gallery=(await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:[upload.id]}})).data;
 assert.equal(gallery.primary,upload.id);
+const staffGallery=(await request(b,staffGalleryPath,{token:reader})).data;
+assert.deepEqual(staffGallery.ids,[upload.id]);assert.equal(staffGallery.primary,upload.id);
+assert.deepEqual(Object.keys(staffGallery).sort(),['ids','primary','version']);
+await assertStaffPreview(b,linkedPreview,reader);
+await request(a,linkedPreview,{expected:[401,403]});
+await request(a,'/floway/staff/assets/product/'+draft.id+'/'+upload.id+'/preview',{token:reader,expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:false});
+await assertStaffPreview(b,linkedPreview,reader);
+await request(b,'/floway/images/'+upload.id,{expected:[404]});
+await admin('/admin/product-categories/'+root.id,{is_active:true});
+console.log('PASS A-01 role-scoped ready derivative preview, linked hidden product and unlinked denial');
 const images=(await request(b,'/floway/images/product/'+product.id)).data;assert.deepEqual(images.ids,[upload.id]);
 const img=await fetch(b+'/floway/images/'+upload.id,{signal:AbortSignal.timeout(15000)});
 assert.equal(img.status,200);assert.equal(img.headers.get('content-type'),'image/webp');
@@ -249,6 +286,8 @@ try{
 await request(b,'/floway/staff/assets/'+retry.id+'/retry',{method:'POST',token:staff,body:{},expected:[409]});
 const ordered=[retry.id,upload.id];
 await request(a,'/floway/staff/assets/product/'+product.id,{method:'POST',token:staff,body:{ids:ordered}});
+const staffReordered=(await request(b,staffGalleryPath,{token:reader})).data;
+assert.deepEqual(staffReordered.ids,ordered);assert.equal(staffReordered.primary,retry.id);
 const reordered=(await request(b,'/store/products/'+product.id+'?fields=id,thumbnail,*images',{key})).data.product;
 assert.equal(reordered.thumbnail,'/floway/images/'+retry.id);
 assert.deepEqual(reordered.images,ordered.map((id,rank)=>({id,rank,url:'/floway/images/'+id})));

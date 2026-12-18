@@ -5,6 +5,8 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {beginNativeMutation,finishNativeMutation,proveAvailable} from './catalog-boundary';
 import {snapshot} from './catalog-gate';
 import {validateProductDetailsWrite} from './product-details-write';
+import {categoryParentAllowed} from './category-structure';
+import type {CategoryLink} from './category-structure';
 import { flowayDb,rows } from './floway-db';
 import { permitted } from './staff-policy';
 import type { StaffRole } from './staff-policy';
@@ -75,6 +77,20 @@ export async function guardNativeMutation(req:MedusaRequest,res:MedusaResponse,n
       const row=found.data[0] as {id?:string;type?:string}|undefined;
       if(found.data.length!==1||row?.id!==entity)res.status(404).json({message:'Not found'});
       else if(group==='api-keys'&&row.type!=='publishable')res.status(400).json({message:'Publishable key required'});
+    }
+    if(!rejection&&group==='product-categories'){
+      const body=req.validatedBody as Record<string,unknown>;
+      // Read the proposed parent after native validation and while the durable
+      // write marker excludes other admitted catalog mutations.
+      if(!parts[3]||body.parent_category_id!==undefined){
+        const query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
+        const result=await query.graph({entity:'product_category',fields:['id','parent_category_id'],pagination:{skip:0,take:10001}});
+        if(result.data.length>10000||(result.metadata?.count??0)>10000){
+          res.status(503).json({message:'Category structure unavailable'});
+        }else if(!categoryParentAllowed(result.data as unknown as CategoryLink[],parts[3]??null,body.parent_category_id??null)){
+          res.status(400).json({message:'Invalid category parent'});
+        }
+      }
     }
     if(!rejection&&group==='products'){
       let validated=false;

@@ -14,7 +14,7 @@ Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP
 | S-04 | P0 | M2 | S-01 | Catalog search (split from S-02) | Accurate effectively visible-only results, persistent query URL, empty/error states | PARTIAL |
 | S-02 | P1 | M2 | S-04 | Filter/sort/favourites | Filter/sort and URL persist, results accurate, guest favourites survive reload | OPEN |
 | S-03 | P0 | M2 | S-01 | Delivery/payment, contacts and SEO | Separate editable pages, verified links, metadata, canonical/sitemap/robots | PARTIAL |
-| A-01 | P0 | M3 | F-05,F-06 | Admin catalog and manual visibility | Role-gated category/subcategory CRUD and ordering, main/additional photos, price/description/composition, visibility/drafts/duplicate; no quantity/SKU input | OPEN |
+| A-01 | P0 | M3 | F-05,F-06 | Admin catalog and manual visibility | Role-gated category/subcategory CRUD and ordering, main/additional photos, price/description/composition, visibility/drafts/duplicate; no quantity/SKU input | PARTIAL |
 | A-02 | P0 | M3 | A-01 | Bulk photo workflow | Bulk photos and mass edits, main/order, safe drafts/retry/publish/mobile; detailed UX pending owner discussion (50 images working target) | OPEN |
 | A-03 | P1 | M3 | A-02 | CSV/XLSX import/export | Roundtrip valid rows, rejected formulas/invalid rows, no duplicates | OPEN |
 | A-04 | P0 | M3 | A-01 | Order/customer/settings admin | Role-limited order/customer views, transitions, delivery/promo/season/banner/collection config and audit; admin-controlled winter mode, schedule and off switch | OPEN |

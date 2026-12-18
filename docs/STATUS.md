@@ -1,4 +1,8 @@
 # Status
+## Current — M3 A-01 development · 2026-12-18
+M0/M1 accepted. M2 technical ACCEPT on frozen base 5f2494acaabb9a3c3f209ff1fa1acc4b0671366e ([review](https://github.com/hvalmyr/flowayshop/pull/3#pullrequestreview-6401865153)), owner visual approval deferred; M2 PARTIAL. Owner authorized stacked M3 in Draft PR #4. A-01 PARTIAL: protected staff gallery/derivative preview and category parent validation candidate; see [M3_REVIEW.md](M3_REVIEW.md). New exact CI not yet verified. Implemented count remains 10/26 P0, accepted 6/26 P0. A-02/A-04 OPEN, M4 GATED. No merge, storefront redesign, production or real payments.
+
+All older entries below are historical.
 2026-12-17 — Owner authorized M2 Storefront on stacked branch storefront/m2 from dffacdd9422436b4ed66b63810d10a923f14bfab. M0/M1 ACCEPT unchanged. D-01/S-01/S-04/S-03 implementation candidate published; test-harness remediation verified on 977c4421 (5/5 PASS); independent HIGH-review REJECT on bcc62f3; remediation in progress, new exact CI and owner visual acceptance pending. No M3, merge, checkout, admin UI or winter activation.
 
 ## Current M1 evidence
