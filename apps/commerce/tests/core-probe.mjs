@@ -403,6 +403,8 @@ const unfinished=(await request(a,'/auth/user/emailpass',{method:'POST',body:{em
 assert.equal(unfinished.mfa_required,true);
 const invalidToken=staff.split('.').map((part,i)=>i===2?(part[0]==='A'?'B':'A')+part.slice(1):part).join('.');
 const matrixDb=new pg.Client({connectionString:process.env.DATABASE_URL});await matrixDb.connect();
+const privateObjectKeys=(await matrixDb.query('select original_key,derivative_key from floway_core.asset where id=any($1::uuid[])',[[upload.id,placeholder.id]])).rows.flatMap(r=>Object.values(r)).filter(Boolean);
+assert.ok(privateObjectKeys.length>=2);
 const matrixVersion='/floway/staff/catalog/version';
 const matrixEpoch=(await request(a,matrixVersion,{token:staff})).data.version;
 const sessionPath='/floway/staff/catalog/session',receiptPath='/floway/staff/catalog/receipt';
@@ -420,7 +422,7 @@ const matrixPaths=[
 async function denied(method,path,token,body,expected=[401,403],base=b){
  const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'content-type':'application/json'}),'x-floway-catalog-version':matrixEpoch,'x-floway-request-key':matrixKey},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
  assert.ok(expected.includes(r.status),method+' '+path+' returned '+r.status);
- const text=await r.text();assert.ok(!text.includes(originalKey)&&!text.includes(firstSession.recoveryKey)&&!text.includes(staleSession.recoveryKey)&&!(staleSession.previousRecoveryKeys||[]).some(k=>text.includes(k))&&!text.includes('derivative_key')&&!text.includes('original_key'));
+ const text=await r.text();assert.ok(!privateObjectKeys.some(k=>text.includes(k))&&!text.includes(originalKey)&&!text.includes(firstSession.recoveryKey)&&!text.includes(staleSession.recoveryKey)&&!(staleSession.previousRecoveryKeys||[]).some(k=>text.includes(k))&&!text.includes('derivative_key')&&!text.includes('original_key'));
  assert.notEqual(r.headers.get('content-type'),'image/webp');
 }
 async function matrixSnapshot(){
@@ -700,7 +702,7 @@ const browserDuplicate=(await admin('/admin/products',{...productBody('draft'),h
 assert.equal(browserDuplicate.handle,browserDuplicateHandle);
 const m3Worker=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
 try{
-  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_OWNER_CODES:JSON.stringify(staffEnrollment.codes.slice(1,6)),FLOWAY_M3_OTHER_CODE:secondEnrollment.codes[0],FLOWAY_M3_OTHER_CODES:JSON.stringify(secondEnrollment.codes.slice(1,5)),FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
+  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_OWNER_CODES:JSON.stringify(staffEnrollment.codes.slice(1,-2)),FLOWAY_M3_OWNER_TOTP:staffEnrollment.totpSecret,FLOWAY_M3_OTHER_CODE:secondEnrollment.codes[0],FLOWAY_M3_OTHER_CODES:JSON.stringify(secondEnrollment.codes.slice(1,5)),FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
   const code=await new Promise((resolve,reject)=>{m3Browser.once('error',reject);m3Browser.once('close',resolve)});
   assert.equal(code,0,'M3 actual browser probe');
   assert.equal(m3Worker.exitCode,null,'M3 asset worker must remain active');
@@ -751,5 +753,5 @@ try{
   }
   console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
 }finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
-await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{ownerCode:staffEnrollment.codes[6],ownerCodes:[staffEnrollment.codes[7]],otherCode:secondEnrollment.codes[2],readerCode:readerEnrollment.codes[1],channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{ownerCode:staffEnrollment.codes.at(-2),ownerCodes:[staffEnrollment.codes.at(-1)],otherCode:secondEnrollment.codes[2],readerCode:readerEnrollment.codes[1],channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

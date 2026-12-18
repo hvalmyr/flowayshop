@@ -19,5 +19,5 @@ export async function enroll(request,base,email,password){
   await request(base,'/admin/products',{token:challenge.token,expected:[401,403]});
   const done=(await request(base,'/auth/mfa/challenges/'+challenge.mfa_challenge.id+'/verify',{method:'POST',token:challenge.token,body:{method:'totp',code:totp(setup.secret)}})).data;
   assert.ok(done.token);
-  return {token:done.token,codes:verified.recovery_codes};
+  return {token:done.token,codes:verified.recovery_codes,totpSecret:setup.secret};
 }

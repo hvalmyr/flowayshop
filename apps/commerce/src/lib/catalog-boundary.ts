@@ -2,17 +2,19 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import type {Database} from './floway-db';
 import {rows} from './floway-db';
-import {matchesRequestHash,type CatalogRequest} from './catalog-request';
+import {receiptIdentity,REQUEST_HASH_SCHEME,type CatalogRequest} from './catalog-request';
 export type NativeMutation={id:string;guarded:boolean};
-type RequestRecord={entity:string;result:string;hash:string;action:string};
+type RequestRecord={entity:string;result:string;hash:string;action:string;scheme:string|null};
 export async function previousCatalogRequest(db:Database,actor:string,request:CatalogRequest){
-  const [record]=await rows<RequestRecord>(db,"select entity,result,action,change->>'requestHash' as hash from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+  const [record]=await rows<RequestRecord>(db,"select entity,result,action,change->>'requestHash' as hash,change->>'requestHashVersion' as scheme from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
   if(!record)return null;
-  if(record.action==='catalog.request_abandon'||!matchesRequestHash(record.hash,request))return {code:'request_key_conflict'};
+  const problem=receiptIdentity(record.scheme,record.hash,request);
+  if(problem)return {code:problem};
+  if(record.action==='catalog.request_abandon')return {code:'request_key_conflict'};
   // A replay never executes a workflow, even after offline reconciliation.
   return {code:'request_already_recorded',result:record.result,entity:record.entity};
 }
-export function requestAudit(request?:CatalogRequest){return request?{requestKey:request.key,requestHash:request.hash}:{};}
+export function requestAudit(request?:CatalogRequest){return request?{requestKey:request.key,requestHash:request.hash,requestHashVersion:REQUEST_HASH_SCHEME}:{};}
 type Boundary={version:string;active:string|null};
 async function boundary(db:Database):Promise<Boundary>{
   const [row]=await rows<Boundary>(db,'select version::text,active from floway_core.catalog_boundary where id=1 for update');
@@ -24,9 +26,10 @@ async function boundary(db:Database):Promise<Boundary>{
 export async function recoverCatalogRequest(db:Database,actor:string,request:CatalogRequest,expectedVersion:string,seal:boolean){
   return db.transaction(async trx=>{
     const gate=await boundary(trx);
-    const [record]=await rows<RequestRecord>(trx,"select entity,result,action,change->>'requestHash' as hash from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+    const [record]=await rows<RequestRecord>(trx,"select entity,result,action,change->>'requestHash' as hash,change->>'requestHashVersion' as scheme from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
     if(record){
-      if(!matchesRequestHash(record.hash,request))return {code:'request_key_conflict'};
+      const problem=receiptIdentity(record.scheme,record.hash,request);
+      if(problem)return {code:problem};
       return record.action==='catalog.request_abandon'?{result:'rolled_back',abandoned:true}:{result:record.result,entity:record.entity};
     }
     if(BigInt(gate.version)>BigInt(expectedVersion))return {result:'not_applied'};

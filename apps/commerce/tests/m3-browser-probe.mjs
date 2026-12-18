@@ -8,6 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import sharp from 'sharp';
 import pg from 'pg';
+import {totp} from './staff-mfa-helper.mjs';
 assert.equal(process.env.CI,'true');assert.equal(process.env.PAYMENT_MODE,'disabled');
 const chrome=['google-chrome','chromium','chromium-browser'].find(name=>spawnSync('which',[name],{stdio:'ignore'}).status===0);
 assert.ok(chrome,'Runner Chromium is required');
@@ -104,10 +105,20 @@ try{
 
  async function noOverflow(){assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true);assert.equal(await evaluate('document.documentElement.lang'),'ru')}
  async function allWidths(prefix,scrollSelector){for(const width of [320,390,768,1440]){await viewport(width);await evaluate(scrollSelector?'document.querySelector('+JSON.stringify(scrollSelector)+').scrollIntoView({block:"start"})':'window.scrollTo(0,0)');await noOverflow();await screenshot(prefix+'-'+width)}}
+ let lastTotpStep=-1;
  async function signIn(email,code){
+   let method='recovery_code';
+   if(!code&&email==='staff@example.invalid'&&process.env.FLOWAY_M3_OWNER_TOTP){
+     method='totp';
+     // Reserve final recovery codes for the restart; use a fresh genuine TOTP
+     // only if the installed Medusa generated fewer codes than the scenarios.
+     const delay=30000-Date.now()%30000;
+     if(Math.floor(Date.now()/30000)===lastTotpStep||delay<5000)await sleep(delay+1000);
+     lastTotpStep=Math.floor(Date.now()/30000);code=totp(process.env.FLOWAY_M3_OWNER_TOTP);
+   }
    assert.ok(code,'Unused synthetic recovery code required');
    await fill('#email',email);await fill('#password',password);await click('#login-submit');
-   await waitFor('!!document.querySelector("#mfa-code")');await fill('#mfa-method','recovery_code');await fill('#mfa-code',code);await click('#mfa-submit');
+   await waitFor('!!document.querySelector("#mfa-code")');await fill('#mfa-method',method);await fill('#mfa-code',code);await click('#mfa-submit');
    await waitFor('!!document.querySelector("#nav-products") && document.querySelector("h1")?.textContent==="Товары"');await waitIdle();
  }
  async function byText(selector,text){const expr='[...document.querySelectorAll('+JSON.stringify(selector)+')].find(n=>n.textContent==='+JSON.stringify(text)+')';await waitFor('!!('+expr+')');await evaluate('('+expr+').click()')}
@@ -182,7 +193,7 @@ try{
    await screenshot('reconciled-draft-reload-390');await click('#apply-conflict');await notice('Изменения перенесены');
    assert.ok((await evaluate('document.querySelector("#product-title").value')).startsWith('Native duplicate handle'));
    assert.equal((await n()).rows[0].n,1);
-   await click('#discard-draft');await notice('Черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")'),true);
+   await click('#discard-draft');await notice('Восстановленный черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")'),true);
    await click('#nav-categories');await waitIdle();await click('#new-category');await fill('#category-name','After reconciliation '+title);await click('#save-category');await notice('Категория сохранена');
    assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',['After reconciliation '+title])).rows[0].n,1);
    passMessage='PASS Chromium reconciled receipt, no replay, subsequent valid mutation';
@@ -229,7 +240,7 @@ try{
  assert.equal((await db.query('select name from product_category where id=$1',[collision.a.id])).rows[0].name,collision.a.name);
  await screenshot('request-key-conflict-1440');await send('Fetch.disable');await click('#retry-operation');await notice('request_key_conflict');
  await click('#resolve-key-conflict');await notice('Конфликт ключа: запись не повторялась');await click('#apply-conflict');await notice('Изменения перенесены');assert.equal(await evaluate('document.querySelector("#category-name").value'),'Collision B '+title);
- await click('#discard-draft');await notice('Черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")&&!document.querySelector("#retry-operation")'),true);
+ await click('#discard-draft');await notice('Восстановленный черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")&&!document.querySelector("#retry-operation")'),true);
  await click('#nav-categories');await waitIdle();
  const categoryId=await evaluate('[...document.querySelectorAll("[data-category-id]")].find(n=>n.textContent==='+JSON.stringify(catName)+')?.dataset.categoryId');assert.ok(categoryId);
  await click('#new-category');await waitFor('!!document.querySelector("#category-parent")');await fill('#category-name',childName);await fill('#category-parent',categoryId);await fill('#category-rank','2');await tick('#category-active');await click('#save-category');await notice('Категория сохранена');
@@ -271,6 +282,8 @@ try{
  await upload(images[0]);await upload(images[1]);await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
  await evaluate('document.querySelectorAll("#photo-list .photo")[1].querySelectorAll("button")[2].click()');await waitIdle();
  await otherWrite('/admin/product-categories/'+categoryId,{rank:5});await click('#save-gallery');await conflict('gallery');
+ await reloadAsOwner();await resumeDraft();await waitFor('document.querySelectorAll("#conflict-panel img").length===4&&[...document.querySelectorAll("#conflict-panel img")].every(i=>i.naturalWidth>0)');
+ await screenshot('gallery-draft-reload-1440');await click('#apply-conflict');await notice('Изменения перенесены');
  await startLoss('/floway/staff/assets/product/'+source);await click('#save-gallery');const galleryLoss=await lost();assert.equal(await receiptState(galleryLoss,'success'),source);
  const galleryState=async()=>(await db.query('select asset_id::text as id from floway_core.product_asset where product_id=$1 order by rank',[source])).rows.map(x=>x.id);
  assert.deepEqual(await galleryState(),galleryLoss.body.ids);await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');assert.deepEqual(await galleryState(),galleryLoss.body.ids);await replayNative(galleryLoss,'success');assert.deepEqual(await galleryState(),galleryLoss.body.ids);
@@ -280,7 +293,7 @@ try{
  // Definitive pre-workflow validation advances epoch but must keep dirty data.
  await fill('#product-description','');await click('#save-product');await notice('Publication requires');await waitFor('!!document.querySelector("#conflict-panel")');await screenshot('pre-workflow-refusal-1440');
  assert.equal((await native('/admin/products/'+source)).product.description,'Синтетическое описание');
- await click('#apply-conflict');assert.equal(await evaluate('document.querySelector("#product-description").value'),'');await fill('#product-description','Синтетическое описание');await click('#save-product');await notice('Карточка сохранена');
+ await reloadAsOwner();await resumeDraft();await screenshot('rolled-back-draft-reload-1440');await click('#apply-conflict');assert.equal(await evaluate('document.querySelector("#product-description").value'),'');await fill('#product-description','Синтетическое описание');await click('#save-product');await notice('Карточка сохранена');
  await fill('#product-price','4200,50');await otherWrite('/admin/products/'+source,{description:'Независимая правка '+title});await click('#save-product');await conflict('product-edit');assert.equal(await evaluate('document.querySelector("#product-description").value'),'Независимая правка '+title);await click('#save-product');await notice('Карточка сохранена');assert.equal((await native('/admin/products/'+source)).product.description,'Независимая правка '+title);assert.equal(Number((await store(source,200)).product.variants[0].calculated_price.calculated_amount),4200.5);
  await allWidths('product-published');
  await click('#duplicate-product');await notice('Создан отдельный черновик');await waitFor('document.querySelector("#product-title")?.value==='+JSON.stringify(title+' — копия'));await screenshot('duplicate-draft-1440');

@@ -157,8 +157,9 @@ async function recoverView(p,result){
 async function inspect(p,seal=false){
  if(p.actor!==actor||!owner())throw Error('Операция принадлежит другому сотруднику');
  try{return (await api(base+'/receipt','POST',{actor,key:p.key,version:p.version,path:p.path,payload:p.body,seal})).data}
- catch(e){if(isKeyConflict(e)){keyConflict=true;drawReplay()}throw e}
+ catch(e){if(isKeyConflict(e)){keyConflict=true;drawReplay()}if(isUnverifiable(e))throw Error('Идентичность старой записи не подтверждена. Данные сохранены; требуется операторская сверка.');throw e}
 }
+const isUnverifiable=e=>e instanceof HttpError&&e.status===409&&e.data?.code==='request_identity_unverifiable';
 const isKeyConflict=e=>e instanceof HttpError&&e.status===409&&e.data?.code==='request_key_conflict';
 const terminal=r=>['success','rolled_back','not_applied','reconciled'].includes(r.result);
 function drawReplay(){
@@ -217,7 +218,7 @@ async function sendMutation(p){
  if(p.actor!==actor)throw Error('Операция принадлежит другому сотруднику');
  let response,problem;
  try{response=await api(p.path,'POST',p.body,token,{'X-Floway-Catalog-Version':p.version,'X-Floway-Request-Key':p.key})}
- catch(e){problem=e;if(isKeyConflict(e)){keyConflict=true;drawReplay();throw e}if(e instanceof HttpError&&[401,403].includes(e.status))throw e}
+ catch(e){problem=e;if(isKeyConflict(e)){keyConflict=true;drawReplay();throw e}if(isUnverifiable(e))throw Error('Идентичность старой записи не подтверждена. Данные сохранены; требуется операторская сверка.');if(e instanceof HttpError&&[401,403].includes(e.status))throw e}
  // Status alone never settles a receipt, including HTTP 4xx after native entry.
  let r=await inspect(p);
  for(let i=0;i<20&&response&&!terminal(r);i++){await new Promise(resolve=>setTimeout(resolve,100));r=await inspect(p)}
