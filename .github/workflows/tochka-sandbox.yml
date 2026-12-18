@@ -1,7 +1,7 @@
 name: Tochka static sandbox shape
 on:
   push:
-    branches: [core/m1, storefront/m2]
+    branches: [core/m1, storefront/m2, admin/m3]
 permissions:
   contents: read
 jobs:
