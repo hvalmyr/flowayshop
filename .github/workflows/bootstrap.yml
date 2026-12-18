@@ -1,7 +1,7 @@
 name: Locked foundation and core
 on:
   push:
-    branches: [foundation/m0, core/m1, storefront/m2]
+    branches: [foundation/m0, core/m1, storefront/m2, admin/m3]
   pull_request:
 permissions:
   contents: read
