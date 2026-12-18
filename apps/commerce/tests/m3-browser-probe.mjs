@@ -121,8 +121,10 @@ try{
    const state=await evaluate('(()=>({route:document.querySelector("#route-label").textContent,current:[...document.querySelectorAll("#nav [aria-current=page]")].map(n=>n.id),products:document.querySelector("#nav-products").getAttribute("aria-current"),categories:document.querySelector("#nav-categories").getAttribute("aria-current"),color:getComputedStyle(document.querySelector("#nav-'+section+'")).backgroundColor}))()');
    assert.deepEqual(state,{route:'Администрирование / '+(section==='categories'?'Категории':'Товары'),current:['nav-'+section],products:section==='products'?'page':'false',categories:section==='categories'?'page':'false',color:'rgb(226, 198, 214)'});
  }
+ const standardCategoryNames=['Новый год','Цветы в пачках','Цветочные наборы','Интерьерные букеты','Композиции','Наборы с кензаном','Аксессуары'];
+ const categoryWidths=[320,390,550,551,768,1440];
  async function categoryGeometry(){
-   const problems=await evaluate('('+function(){
+   const problems=await evaluate('('+function(standardNames){
      const issues=[],panel=document.querySelector('.categories-panel'),heading=panel?.querySelector('.category-heading');
      if(!heading)return ['Missing category heading'];
      const mobile=innerWidth<=550,visible=n=>n.getClientRects().length>0;
@@ -131,7 +133,9 @@ try{
      const overlap=(a,b)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1;
      const rows=[heading,...panel.querySelectorAll('.category-row')].filter(visible);
      if(rows.length<2)issues.push('Missing category rows');
-     if(![...panel.querySelectorAll('.category-name .title')].some(n=>visible(n)&&n.textContent==='Цветочные наборы'))issues.push('Missing standard seed category');
+     const titles=[...panel.querySelectorAll('.category-name .title')].filter(visible);
+     for(const name of standardNames)if(!titles.some(n=>n.textContent===name&&!n.closest('.category-row').classList.contains('child')))issues.push('Missing standard seed category: '+name);
+     for(let i=1;i<rows.length;i++)if(overlap(rect(rows[i-1]),rect(rows[i])))issues.push('Overlapping category rows');
      for(const row of rows){
        const cells=[...row.children].filter(visible),expected=mobile?3:4;
        if(cells.length!==expected)issues.push('Wrong column count: '+cells.length);
@@ -143,9 +147,10 @@ try{
          const controls=[...cell.querySelectorAll('.tree-toggle,.title,.switch,.tag,summary')].filter(visible);
          for(let j=0;j<controls.length;j++){
            if(!inside(rect(controls[j]),bounds))issues.push('Control outside cell: '+controls[j].textContent);
+           if(!controls[j].classList.contains('tag')&&(rect(controls[j]).width<43.9||rect(controls[j]).height<43.9))issues.push('Undersized category target: '+controls[j].textContent);
            for(let k=j+1;k<controls.length;k++)if(overlap(rect(controls[j]),rect(controls[k])))issues.push('Overlapping controls');
          }
-         const targets=row===heading?[cell]:[...cell.querySelectorAll('.title,.tag,summary')].filter(visible);
+         const targets=row===heading||cell.classList.contains('category-order')?[cell]:[...cell.querySelectorAll('.title,.tag,summary')].filter(visible);
          for(const target of targets){
            const walker=document.createTreeWalker(target,NodeFilter.SHOW_TEXT);
            for(let node=walker.nextNode();node;node=walker.nextNode()){
@@ -153,16 +158,66 @@ try{
                const range=document.createRange();range.setStart(node,match.index);range.setEnd(node,match.index+match[0].length);
                const fragments=[...range.getClientRects()];
                if(!fragments.length||fragments.some(r=>!inside(r,rect(target))||!inside(r,bounds)))issues.push('Clipped/overflowing word: '+match[0]);
-               if((row===heading||target.classList.contains('tag')||target.textContent==='Цветочные наборы')&&fragments.length!==1)issues.push('Fragmented ordinary word: '+match[0]);
+               if((row===heading||target.classList.contains('tag')||standardNames.includes(target.textContent))&&fragments.length!==1)issues.push('Fragmented ordinary word: '+target.textContent+': '+match[0]);
              }
            }
          }
        }
      }
      return issues;
-   }.toString()+')()');
+   }.toString()+')('+JSON.stringify(standardCategoryNames)+')');
    assert.deepEqual(problems,[],'Category internal geometry at '+await evaluate('innerWidth'));
    await noOverflow();
+ }
+ async function categoryWordSensitivity(){
+   await viewport(320);
+   // Deliberately break each actual seed title in Chromium. The same positive
+   // assertion must reject that specific fragmented name, not merely overflow.
+   for(const name of standardCategoryNames){
+     const selector='[...document.querySelectorAll(".category-name .title")].find(n=>n.textContent==='+JSON.stringify(name)+')';
+     const previous=await evaluate('('+selector+').getAttribute("style")');
+     try{
+       await evaluate('Object.assign(('+selector+').style,{width:"20px",minWidth:"20px",maxWidth:"20px",padding:"0",wordBreak:"break-all",overflowWrap:"anywhere"});true');
+       await assert.rejects(categoryGeometry,error=>error.code==='ERR_ASSERTION'&&Array.isArray(error.actual)&&error.actual.some(issue=>issue.startsWith('Fragmented ordinary word: '+name+': ')),'Geometry assertion must reject fragmented '+name);
+     }finally{
+       await evaluate(previous===null?'('+selector+').removeAttribute("style")':'('+selector+').setAttribute("style",'+JSON.stringify(previous)+')');
+     }
+   }
+   await categoryGeometry();
+   console.log('PASS Swiss Winter geometry negative control rejects fragmented words in all seven standard category names; restored layout passes');
+ }
+ async function categoryRankGeometry(){
+   for(const width of categoryWidths){
+     await viewport(width);
+     assert.equal(await evaluate('(()=>{const n=document.querySelector("#category-rank"),r=n.getBoundingClientRect();return n.type==="number"&&!n.disabled&&!n.readOnly&&r.width>=44&&r.height>=44&&r.left>=0&&r.right<=innerWidth+1})()'),true,'Editable category order at '+width);
+     await noOverflow();
+   }
+ }
+ async function categoryMenuGeometry(){
+   await viewport(320);
+   const selector='.category-row .action-menu summary';
+   await evaluate('document.querySelector('+JSON.stringify(selector)+').scrollIntoView({block:"center"})');
+   await click(selector);
+   try{
+     const problems=await evaluate('('+function(){
+       const details=document.querySelector('.category-row .action-menu[open]'),menu=details?.querySelector('.row-actions');
+       if(!menu)return ['Missing open category action menu'];
+       const issues=[],bounds=menu.getBoundingClientRect(),trigger=details.querySelector('summary').getBoundingClientRect();
+       if(bounds.left<0||bounds.right>innerWidth+1||bounds.top<trigger.bottom-1||bounds.bottom>innerHeight+1)issues.push('Menu offscreen or overlaps trigger');
+       const buttons=[...menu.querySelectorAll('button')];
+       if(buttons.length!==2)issues.push('Missing category menu action');
+       let bottom=bounds.top;
+       for(const button of buttons){
+         const r=button.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+         if(r.width<44||r.height<44||r.left<bounds.left||r.right>bounds.right||r.bottom>bounds.bottom||r.top<bottom||!button.contains(hit))issues.push('Clipped, overlapped or undersized menu action: '+button.textContent);
+         bottom=r.bottom;
+       }
+       return issues;
+     }.toString()+')()');
+     assert.deepEqual(problems,[],'Open category action menu at 320');
+     await screenshot('swiss-category-actions-320');
+   }finally{await click(selector)}
+   await categoryGeometry();
  }
  let lastTotpStep=-1;
  async function signIn(email,code,credential=password){
@@ -416,9 +471,14 @@ try{
  intercept=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products?*'}]});await click('#refresh-products');await waitFor('!!document.querySelector("#retry-list")');await waitIdle();await screenshot('list-error-320');await send('Fetch.disable');await click('#retry-list');await waitIdle();
  // Create category, child, reorder/rename, then remove the unreferenced child.
  await click('#nav-categories');await waitIdle();await sectionState('categories');await allWidths('categories');
- for(const width of [320,390,768,1440]){
-   await viewport(width);await sectionState('categories');await categoryGeometry();await screenshot('swiss-category-geometry-'+width);
+ for(const width of categoryWidths){
+   await viewport(width);await evaluate('window.scrollTo(0,0)');await sectionState('categories');await categoryGeometry();await screenshot('swiss-category-geometry-'+width);
+   if(width<=551){
+     await evaluate('[...document.querySelectorAll(".category-name .title")].find(n=>n.textContent==="Интерьерные букеты").closest(".category-row").scrollIntoView({block:"center"})');
+     await screenshot('swiss-category-interior-'+width);
+   }
  }
+ await categoryWordSensitivity();await categoryMenuGeometry();await viewport(1440);await evaluate('window.scrollTo(0,0)');
  await click('#refresh-categories');await waitIdle();await sectionState('categories');await categoryGeometry();
  await viewport(390);await click('#menu-toggle');await sectionState('categories');await screenshot('swiss-category-mobile-menu-390');
  await click('#nav-products');await waitIdle();await sectionState('products');
@@ -430,7 +490,7 @@ try{
  await click(treeSelector);await waitIdle();assert.equal(await evaluate('document.querySelector("[data-category-tree]").getAttribute("aria-expanded")'),'false');await sectionState('categories');await screenshot('swiss-tree-collapsed-1440');
  await click(treeSelector);await waitIdle();assert.equal(await evaluate('document.querySelector("[data-category-tree]").getAttribute("aria-expanded")'),'true');await sectionState('categories');
 
- await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await sectionState('categories');assert.equal(await evaluate('document.querySelector("#category-rank").disabled'),false);await fill('#category-name',catName);await fill('#category-rank','0');await tick('#category-active');
+ await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await sectionState('categories');assert.equal(await evaluate('document.querySelector("#category-rank").disabled'),false);await categoryRankGeometry();await fill('#category-name',catName);await fill('#category-rank','0');await tick('#category-active');
  // The second worker advances the epoch; the stale create must preserve fields.
  const bump=await otherWrite('/admin/product-categories',{name:'Conflict witness '+title,handle:'witness-'+randomUUID(),is_active:false});
  await click('#save-category');await conflict('category-create');assert.equal(await evaluate('document.querySelector("#category-name").value'),catName);
@@ -477,9 +537,32 @@ try{
  await evaluate('document.querySelector("#category-name").focus()');await click('#save-category');
  await waitFor('document.querySelector("#main").inert');await send('Input.insertText',{text:'NOT DURING SAVE'});
  await notice('Категория сохранена');await send('Fetch.disable');assert.equal(await evaluate('document.querySelector("#category-name").value'),childName+' изменена');await sectionState('categories');await screenshot('category-edit-1440');await screenshot('swiss-category-editor-active-1440');
+ // Inspect the persisted child, not a synthetic tree, at all six widths before removal.
+ const childId=(await db.query('select id from product_category where name=$1 and parent_category_id=$2 and is_active=true and deleted_at is null',[childName+' изменена',categoryId])).rows[0]?.id;assert.ok(childId,'Persisted child, parent and visibility');
+ const childSelector='[data-category-id="'+childId+'"]',parentTree='[data-category-tree="'+categoryId+'"]';
+ await click('#nav-categories');await waitIdle();
+ for(const width of categoryWidths){
+   await viewport(width);await sectionState('categories');
+   assert.equal(await evaluate('document.querySelector('+JSON.stringify(parentTree)+').getAttribute("aria-expanded")'),'true');
+   assert.equal(await evaluate('(()=>{const n=document.querySelector('+JSON.stringify(childSelector)+'),p=document.querySelector('+JSON.stringify(parentTree)+').closest(".category-row"),r=n.closest(".category-row"),g=p.nextElementSibling;return g.contains(r)&&r.classList.contains("child")&&n.getClientRects().length>0&&parseFloat(getComputedStyle(r.querySelector(".category-name")).paddingLeft)>0&&r.querySelector(".switch").getAttribute("aria-checked")==="true"})()'),true,'Visible indented native child at '+width);
+   await categoryGeometry();
+   if(width<=551){
+     await evaluate('document.querySelector('+JSON.stringify(parentTree)+').closest(".category-row").scrollIntoView({block:"center"})');
+     await screenshot('swiss-category-expanded-'+width);
+   }
+ }
+ await viewport(320);await click(parentTree);await waitIdle();assert.equal(await evaluate('document.querySelector('+JSON.stringify(childSelector)+').getClientRects().length'),0);await categoryGeometry();
+ await click(parentTree);await waitIdle();assert.equal(await evaluate('document.querySelector('+JSON.stringify(childSelector)+').getClientRects().length>0'),true);await categoryGeometry();
+ // Emergency wrapping is still required for arbitrary unbroken user-entered names.
+ const savedChildTitle=await evaluate('document.querySelector('+JSON.stringify(childSelector)+').textContent');
+ try{
+   await evaluate('document.querySelector('+JSON.stringify(childSelector)+').textContent="Ж".repeat(300)');await categoryGeometry();
+ }finally{await evaluate('document.querySelector('+JSON.stringify(childSelector)+').textContent='+JSON.stringify(savedChildTitle))}
+ await categoryGeometry();await viewport(1440);await click(childSelector);await waitIdle();await sectionState('categories');
  await click('#remove-category');await notice('Категория удалена');assert.equal(await evaluate('![...document.querySelectorAll("[data-category-id]")].some(n=>n.textContent==='+JSON.stringify(childName+' изменена')+')'),true);
  await sectionState('categories');
  console.log('PASS Swiss Winter category internal grid/word/control geometry 320/390/768/1440, refresh/collapse/visibility/create/edit and mobile navigation/current section');
+ console.log('PASS Swiss Winter all seven names, exact 550/551 breakpoint, 44px controls and open menu, editable rank, persisted expanded child and arbitrary 300-character name geometry at targeted widths');
  // Draft creation and exact price input.
  await click('#nav-products');await waitIdle();await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();
  await fill('#product-title',title);await fill('#product-price','3999,999');await fill('#product-channel',channel);await click('#save-product');await notice('не более двух знаков');
