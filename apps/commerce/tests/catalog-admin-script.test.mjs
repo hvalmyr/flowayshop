@@ -79,7 +79,7 @@ test('category create and edit use the shared durable form handler for all subse
  const {createContext,runInContext}=await import('node:vm');
  // Both actual editor builders must use the shared handler; do not merely
  // assert the helper's behavior while leaving the category listener disconnected.
- const category=ADMIN_JS.slice(ADMIN_JS.indexOf('async function categoryView(id)'));
+ const category=ADMIN_JS.slice(ADMIN_JS.indexOf('async function categoryView('));
  assert.match(category,/f\.addEventListener\('input',formChanged\);f\.addEventListener\('change',formChanged\)/);
  const storage=new Map(),sessionStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
  const ctx=createContext({crypto:globalThis.crypto,TextEncoder,TextDecoder,Uint8Array,btoa,atob,sessionStorage,document:{getElementById:()=>({})}});
@@ -104,4 +104,30 @@ test('category create and edit use the shared durable form handler for all subse
    assert.deepEqual(JSON.parse(run('JSON.stringify(recoveredDraft.fields)')),latest);
    assert.equal(run('recoveredDraft.id'),id);assert.equal(run('pendingRequest'),null);
  }
+});
+
+test('Swiss Winter list formats exact RUB, distinguishes effective visibility and confirms native mutation',async()=>{
+ const {createContext,runInContext}=await import('node:vm');
+ const ctx=createContext({document:{getElementById:()=>({})}});
+ runInContext(ADMIN_JS.replace(/loginView\(\);\s*$/,''),ctx);
+ const run=s=>runInContext(s,ctx);
+ const item={id:'prod_fixture',title:'Товар',status:'published',metadata:{floway_visible:true},categories:[{id:'pcat_child'}],variants:[{prices:[{currency_code:'rub',amount:4200.5}]}]};
+ run('globalThis.fixture='+JSON.stringify(item));
+ assert.equal(run('listPrice(fixture)'),'4\u00a0200,50\u00a0₽');
+ assert.equal(run("listPrice({...fixture,variants:[{prices:[{currency_code:'usd',amount:4200.5}]}]})"),'—');
+ assert.equal(run("listPrice({...fixture,variants:[{prices:[{currency_code:'rub',amount:1.123}]}]})"),'—');
+ assert.equal(run("listPrice({...fixture,variants:[{prices:[{currency_code:'rub',amount:1,price_list_id:'conditional'}]}]})"),'—');
+ const categories=[{id:'pcat_parent',is_active:false,is_internal:false,parent_category_id:null},{id:'pcat_child',is_active:true,is_internal:false,parent_category_id:'pcat_parent'}];
+ run('globalThis.cats='+JSON.stringify(categories));
+ assert.equal(run('availabilityLabel(fixture,cats)'),'Включён · скрыт категорией');
+ assert.equal(run('cats[0].is_active=true;availabilityLabel(fixture,cats)'),'Включён');
+ assert.equal(run("availabilityLabel({...fixture,status:'draft'},cats)"),'Черновик');
+ run("role='owner';globalThis.calls=[];globalThis.confirm=()=>false;mutate=async(...args)=>calls.push(args);productsView=async()=>{};say=()=>{}");
+ await run("setListVisibility(fixture,'',0)");assert.equal(run('calls.length'),0);
+ run('globalThis.confirm=()=>true');await run("setListVisibility(fixture,'',0)");
+ assert.deepEqual(JSON.parse(run('JSON.stringify(calls)')),[['/admin/products/prod_fixture',{metadata:{floway_visible:false}}]]);
+ run('calls=[]');await run("setListVisibility({...fixture,status:'draft',metadata:{}},'',0)");
+ assert.deepEqual(JSON.parse(run('JSON.stringify(calls)')),[['/admin/products/prod_fixture',{status:'published',metadata:{floway_visible:true}}]]);
+ run("role='catalog_reader';calls=[]");await assert.rejects(run("setListVisibility(fixture,'',0)"),/Только чтение/);assert.equal(run('calls.length'),0);
+ assert.match(ADMIN_CSS,/#2A3125/);assert.match(ADMIN_CSS,/#E2C6D6/);assert.match(ADMIN_HTML,/id="sidebar"/);
 });

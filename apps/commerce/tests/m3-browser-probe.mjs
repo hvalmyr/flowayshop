@@ -39,7 +39,7 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json(),tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null,collideKey=false,collision=null,invalidRead=false,holdWrite=null,observeAuth=null,observedBearer=null,observedStatus=null;
+ const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,rejectNextDialog=false,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null,collideKey=false,collision=null,invalidRead=false,holdWrite=null,observeAuth=null,observedBearer=null,observedStatus=null;
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method))},25000);const done=(fn,value)=>{clearTimeout(timeout);pending.delete(id);fn(value)};pending.set(id,{resolve:v=>done(resolve,v),reject:e=>done(reject,e)});try{ws.send(JSON.stringify({id,method,params}))}catch(e){done(reject,e)}})}
  ws.addEventListener('close',()=>{for(const p of pending.values())p.reject(Error('CDP connection closed'))});
  ws.addEventListener('message',e=>{
@@ -47,7 +47,7 @@ try{
    if(m.id){const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}}
    else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);
    else if(m.method==='Page.javascriptDialogOpening'){
-     dialogs++;send('Page.handleJavaScriptDialog',{accept:true}).catch(x=>errors.push(String(x)));
+     dialogs++;const accept=!rejectNextDialog;rejectNextDialog=false;send('Page.handleJavaScriptDialog',{accept}).catch(x=>errors.push(String(x)));
    }else if(m.method==='Fetch.requestPaused'){
      const id=m.params.requestId;
      const req=m.params.request,receipt=req.url===origin+'/floway/staff/catalog/receipt';
@@ -344,6 +344,17 @@ try{
    passMessage='PASS Chromium reconciled receipt, no replay, subsequent valid mutation';
  }else{
  await signIn('staff@example.invalid',ownerCode);await allWidths('products');
+ // Final Swiss Winter design: actual table, palette, grid, and mobile menu.
+ assert.deepEqual(await evaluate('[...document.querySelectorAll(".list th")].map(n=>n.textContent)'),['Фотография','Название','Категория','Цена','Видимость','Действия']);
+ assert.deepEqual(await evaluate('[...document.querySelectorAll("#nav button")].map(n=>[n.textContent,n.disabled])'),[['Заказы',true],['Товары',false],['Категории',false],['Покупатели',true],['Оформление',true],['Настройки',true]]);
+ assert.equal(await evaluate('getComputedStyle(document.querySelector("#sidebar")).backgroundColor'),'rgb(42, 49, 37)');
+ assert.equal(await evaluate('getComputedStyle(document.querySelector("#nav-products")).backgroundColor'),'rgb(226, 198, 214)');
+ await click('#mode-grid');await waitIdle();await waitFor('!!document.querySelector(".product-grid")');await allWidths('swiss-grid');
+ await click('#mode-table');await waitIdle();await viewport(390);
+ await click('#menu-toggle');await waitFor('document.querySelector("#menu-toggle").getAttribute("aria-expanded")==="true"');await noOverflow();await screenshot('swiss-mobile-menu-390');
+ await click('#menu-close');await waitFor('document.querySelector("#menu-toggle").getAttribute("aria-expanded")==="false"');
+ await click('#menu-toggle');await click('#nav-products');await waitIdle();assert.equal(await evaluate('document.querySelector("#menu-toggle").getAttribute("aria-expanded")'),'false');
+ 
  // Verify actual keyboard focus without resizing controls.
  for(const width of [320,390,768,1440]){
    await viewport(width);await evaluate('document.querySelector("#search").focus()');
@@ -351,13 +362,18 @@ try{
    const before=await evaluate(metrics);
    await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
    assert.equal(await evaluate('document.activeElement?.id'),'search-submit');
-   const after=await evaluate(metrics);assert.equal(after.width,before.width);assert.equal(after.width,'2px');assert.notEqual(after.border,before.border);assert.equal(after.border,'rgb(255, 211, 106)');assert.equal(after.outline,'none');assert.deepEqual(after.geometry,before.geometry);await screenshot('keyboard-focus-'+width);
+   const after=await evaluate(metrics);assert.equal(after.width,before.width);assert.equal(after.width,'2px');assert.notEqual(after.border,before.border);assert.equal(after.border,'rgb(226, 198, 214)');assert.equal(after.outline,'none');assert.deepEqual(after.geometry,before.geometry);await screenshot('keyboard-focus-'+width);
  }
  await viewport(320);
  // Actual read error and explicit recovery.
  intercept=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products?*'}]});await click('#refresh-products');await waitFor('!!document.querySelector("#retry-list")');await waitIdle();await screenshot('list-error-320');await send('Fetch.disable');await click('#retry-list');await waitIdle();
  // Create category, child, reorder/rename, then remove the unreferenced child.
  await click('#nav-categories');await waitIdle();await allWidths('categories');
+ await viewport(1440);
+ const treeSelector='[data-category-tree]';await waitFor('!!document.querySelector('+JSON.stringify(treeSelector)+')');
+ await click(treeSelector);await waitIdle();assert.equal(await evaluate('document.querySelector("[data-category-tree]").getAttribute("aria-expanded")'),'false');await screenshot('swiss-tree-collapsed-1440');
+ await click(treeSelector);await waitIdle();assert.equal(await evaluate('document.querySelector("[data-category-tree]").getAttribute("aria-expanded")'),'true');
+ 
  await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await fill('#category-name',catName);await fill('#category-rank','0');await tick('#category-active');
  // The second worker advances the epoch; the stale create must preserve fields.
  const bump=await otherWrite('/admin/product-categories',{name:'Conflict witness '+title,handle:'witness-'+randomUUID(),is_active:false});
@@ -388,6 +404,16 @@ try{
  await click('#discard-draft');await notice('Восстановленный черновик удалён');assert.equal(await evaluate('!document.querySelector("#resume-draft")&&!document.querySelector("#retry-operation")'),true);
  await click('#nav-categories');await waitIdle();
  const categoryId=await evaluate('[...document.querySelectorAll("[data-category-id]")].find(n=>n.textContent==='+JSON.stringify(catName)+')?.dataset.categoryId');assert.ok(categoryId);
+ const categorySwitch='[data-visibility-category="'+categoryId+'"]';
+ const categoryStatus=async()=>(await db.query('select is_active from product_category where id=$1',[categoryId])).rows[0].is_active;
+ assert.equal(await categoryStatus(),true);rejectNextDialog=true;await click(categorySwitch);await waitIdle();assert.equal(await categoryStatus(),true);
+ await click(categorySwitch);await notice('Видимость категории изменена');assert.equal(await categoryStatus(),false);await screenshot('swiss-category-disabled-1440');
+ await click(categorySwitch);await notice('Видимость категории изменена');assert.equal(await categoryStatus(),true);
+ 
+ await evaluate('document.querySelector('+JSON.stringify('[data-category-tree="'+categoryId+'"]')+').closest(".category-row").nextElementSibling.querySelector(".category-add button").click()');
+ await waitIdle();await waitFor('!!document.querySelector("#category-parent")');
+ assert.equal(await evaluate('document.querySelector("#category-parent").value'),categoryId);
+ await click('#nav-categories');await waitIdle();
  await click('#new-category');await waitFor('!!document.querySelector("#category-parent")');await fill('#category-name',childName);await fill('#category-parent',categoryId);await fill('#category-rank','2');await tick('#category-active');await click('#save-category');await notice('Категория сохранена');
  await fill('#category-name',childName+' изменена');await fill('#category-rank','1');
  await otherWrite('/admin/product-categories/'+categoryId,{rank:3});await click('#save-category');await conflict('category-edit');assert.equal(await evaluate('document.querySelector("#category-name").value'),childName+' изменена');holdWrite='/admin/product-categories/'+(await db.query('select id from product_category where name=$1 and deleted_at is null',[childName])).rows[0].id;
@@ -412,7 +438,9 @@ try{
  await click('#account button');await waitFor('!!document.querySelector("#email")');const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');
  await signIn('staff@example.invalid',ownerCodes.shift());await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
  await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');
- await search(title);const source=await productId(title);await store(source,404);await openProduct(title);
+ await search(title);const source=await productId(title);await store(source,404);
+ await click('[data-visibility-product="'+source+'"]');await notice('ready main photo');await store(source,404);await screenshot('swiss-table-publication-refused-1440');await waitFor('!!document.querySelector("#publish-product")');
+ 
  await click('#publish-product');await notice('ready main photo');await screenshot('publish-refused-1440');
  // Two actual files are staged, sanitized by the real worker, previewed, reordered and saved.
  const images=[join(dir,'fixture-a.jpg'),join(dir,'fixture-b.png')];
@@ -425,7 +453,20 @@ try{
    await click('#save-gallery');await notice('Фотографии сохранены',45000);
  }
  await upload(images[0]);await upload(images[1]);await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
- await evaluate('document.querySelectorAll("#photo-list .photo")[1].querySelectorAll("button")[2].click()');await waitIdle();
+ await click('#photo-list .photo:nth-child(2) .thumb-preview');await waitIdle();await waitFor('document.querySelector("#gallery-preview img")?.alt==="Фото 2"&&document.querySelector("#gallery-preview img").naturalWidth>0');await screenshot('swiss-gallery-selected-1440');
+ assert.equal(await evaluate('document.querySelector("#save-gallery").disabled'),true,'Preview selection may not alter gallery order');
+ const priorGallery=(await db.query('select asset_id::text as id from floway_core.product_asset where product_id=$1 order by rank',[source])).rows.map(x=>x.id);
+ // Dispatch the browser's real DragEvent/DataTransfer handlers, then use an
+ // accessible arrow to restore the initial order before the legacy main-photo
+ // workflow. No storage mutation may happen before explicit save.
+ await evaluate('(()=>{const tiles=document.querySelectorAll("#photo-list .photo"),dt=new DataTransfer();tiles[1].dispatchEvent(new DragEvent("dragstart",{bubbles:true,dataTransfer:dt}));tiles[0].dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));return true})()');await waitIdle();
+ await waitFor('!!document.querySelector("#save-gallery:not(:disabled)")');
+ assert.deepEqual((await db.query('select asset_id::text as id from floway_core.product_asset where product_id=$1 order by rank',[source])).rows.map(x=>x.id),priorGallery);
+ await screenshot('swiss-gallery-drag-1440');
+ await click('#photo-list .photo:nth-child(1) button[aria-label="Переместить фото 1 ниже"]');await waitIdle();
+ 
+ 
+ await evaluate('[...document.querySelectorAll("#photo-list .photo")[1].querySelectorAll("button")].find(b=>b.textContent==="Основная").click()');await waitIdle();
  await otherWrite('/admin/product-categories/'+categoryId,{rank:5});await click('#save-gallery');await conflict('gallery');
  await reloadAsOwner();await resumeDraft();await waitFor('document.querySelectorAll("#conflict-panel img").length===4&&[...document.querySelectorAll("#conflict-panel img")].every(i=>i.naturalWidth>0)');
  await screenshot('gallery-draft-reload-1440');await click('#apply-conflict');await notice('Изменения перенесены');
@@ -441,6 +482,24 @@ try{
  await reloadAsOwner();await resumeDraft();await screenshot('rolled-back-draft-reload-1440');await click('#apply-conflict');assert.equal(await evaluate('document.querySelector("#product-description").value'),'');await fill('#product-description','Синтетическое описание');await click('#save-product');await notice('Карточка сохранена');
  await fill('#product-price','4200,50');await otherWrite('/admin/products/'+source,{description:'Независимая правка '+title});await click('#save-product');await conflict('product-edit');assert.equal(await evaluate('document.querySelector("#product-description").value'),'Независимая правка '+title);await click('#save-product');await notice('Карточка сохранена');assert.equal((await native('/admin/products/'+source)).product.description,'Независимая правка '+title);assert.equal(Number((await store(source,200)).product.variants[0].calculated_price.calculated_amount),4200.5);
  await allWidths('product-published');
+ await search(title);
+ const sourceSwitch='[data-visibility-product="'+source+'"]';
+ await waitFor('!!document.querySelector('+JSON.stringify(sourceSwitch)+')');
+ const sourceRow='document.querySelector('+JSON.stringify(sourceSwitch)+').closest("tr")';
+ await waitFor(sourceRow+'.querySelector(".product-thumb img")?.naturalWidth>0');
+ assert.equal(await evaluate(sourceRow+'.querySelector(".price").textContent'),'4\u00a0200,50\u00a0₽');
+ assert.ok((await evaluate(sourceRow+'.cells[2].textContent')).includes(catName));
+ await fill('#search-category',categoryId);await click('#search-submit');await waitIdle();
+ await waitFor('!!document.querySelector('+JSON.stringify(sourceSwitch)+')');
+ assert.equal(await evaluate('document.querySelector("#search-category").value'),categoryId);
+ await screenshot('swiss-category-filter-1440');
+ const beforeCancel=await native('/admin/products/'+source);rejectNextDialog=true;await click(sourceSwitch);await waitIdle();
+ assert.equal((await native('/admin/products/'+source)).product.metadata.floway_visible,beforeCancel.product.metadata.floway_visible);await store(source,200);
+ await click(sourceSwitch);await notice('Видимость изменена');await store(source,404);await screenshot('swiss-table-hidden-1440');
+ await click(sourceSwitch);await notice('Видимость изменена');await store(source,200);await screenshot('swiss-table-visible-1440');
+ await click('#mode-grid');await waitIdle();await waitFor('!!document.querySelector(".product-grid")');await screenshot('swiss-grid-filter-1440');
+ await click('#mode-table');await waitIdle();await openProduct(title);
+ 
  await click('#duplicate-product');await notice('Создан отдельный черновик');await waitFor('document.querySelector("#product-title")?.value==='+JSON.stringify(title+' — копия'));await screenshot('duplicate-draft-1440');
  await search(title);const duplicate=await productId(title+' — копия');assert.notEqual(duplicate,source);await store(duplicate,404);await openProduct(title);
  await click('#toggle-product');await notice('Видимость изменена');await store(source,404);
@@ -448,7 +507,7 @@ try{
  // Real reader MFA, no editable fields or mutation controls, previews still work.
  await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('reader@example.invalid',readerCode);
  assert.equal(await evaluate('!document.querySelector("#new-product")'),true);
- await search(title);await openProduct(title);
+ await search(title);assert.equal(await evaluate('[...document.querySelectorAll("[data-visibility-product]")].every(n=>n.disabled)'),true);await openProduct(title);
  assert.equal(await evaluate('document.querySelector("#product-title").disabled&&!document.querySelector("#save-product")&&!document.querySelector("#duplicate-product")&&!document.querySelector("#save-gallery")'),true);
  await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
  await allWidths('reader-product');
@@ -460,6 +519,7 @@ try{
  const parentB=(await otherWrite('/admin/product-categories',{name:'Residual parent B '+title,handle:'residual-'+randomUUID(),is_active:false})).product_category.id;
  for(const kind of ['create','edit'])for(const disposition of ['save','discard'])await laterCategoryEdits(kind,disposition,parentA,parentB);
  console.log('PASS real Chromium recovered category create/edit later field changes, reload, native credential revocation 401, explicit save/discard, DB and independent edits');
+ console.log('PASS Swiss Winter A-01: six-column list, grid, native category filter, mobile menu, collapse, category and product switches, rejected publication, real private thumbnail, gallery preview/drag and keyboard ordering');
  assert.ok(dialogs>=4,'Deliberate publish/remove confirmations');
  await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
  await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();await fill('#product-title','Native duplicate handle '+title);await fill('#product-channel',channel);
