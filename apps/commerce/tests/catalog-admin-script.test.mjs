@@ -8,5 +8,9 @@ test('admin shell and script are static and parseable',()=>{
   assert.match(ADMIN_HTML,/lang="ru"/);
   assert.match(ADMIN_HTML,/src="\/floway\/catalog-admin\/script"/);
   assert.match(ADMIN_CSS,/:focus-visible/);
-  assert.doesNotMatch(ADMIN_JS,/localStorage|sessionStorage|innerHTML|document\.write/);
+  assert.match(ADMIN_CSS,/outline:none/);
+  assert.match(ADMIN_JS,/crypto\.subtle\.encrypt/);
+  assert.match(ADMIN_JS,/sessionStorage\.setItem\(storageName\(\),JSON\.stringify\(\{iv:encode\(iv\),ciphertext:encode\(ciphertext\)\}\)\)/);
+  assert.doesNotMatch(ADMIN_JS,/sessionStorage\.setItem[^;]*(token|password|recoveryKey)/);
+  assert.doesNotMatch(ADMIN_JS,/localStorage|innerHTML|document\.write/);
 });

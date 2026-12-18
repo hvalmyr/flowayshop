@@ -1,25 +1,29 @@
 // Real same-origin administration UI in the installed runner Chromium.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
-import {mkdtemp,readFile,rm,writeFile,mkdir,readdir} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile,mkdir,readdir,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import sharp from 'sharp';
+import pg from 'pg';
 assert.equal(process.env.CI,'true');assert.equal(process.env.PAYMENT_MODE,'disabled');
 const chrome=['google-chrome','chromium','chromium-browser'].find(name=>spawnSync('which',[name],{stdio:'ignore'}).status===0);
 assert.ok(chrome,'Runner Chromium is required');
 const dir=await mkdtemp(join(tmpdir(),'floway-m3-chrome-'));
 const out=process.env.FLOWAY_M3_VISUAL_DIR;assert.ok(out);await mkdir(out,{recursive:true});
-const browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
-let ws,startError;
+const browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-breakpad','--disable-crash-reporter','--remote-debugging-port=0','--user-data-dir='+dir,'about:blank'],{stdio:'ignore',detached:true});
+let ws,startError,passMessage;
 browser.once('error',error=>{startError=error});
 const origin='http://127.0.0.1:9000',title='Админ CI '+randomUUID().slice(0,8),catName='Категория '+title,childName='Подкатегория '+title;
-const password=process.env.FLOWAY_TEST_PASSWORD,ownerCode=process.env.FLOWAY_M3_OWNER_CODE,readerCode=process.env.FLOWAY_M3_READER_CODE;
+const password=process.env.FLOWAY_TEST_PASSWORD,ownerCode=process.env.FLOWAY_M3_OWNER_CODE,readerCode=process.env.FLOWAY_M3_READER_CODE,ownerCodes=JSON.parse(process.env.FLOWAY_M3_OWNER_CODES),otherCode=process.env.FLOWAY_M3_OTHER_CODE;
+const recoveryFixture=process.env.FLOWAY_M3_RECOVERY?JSON.parse(process.env.FLOWAY_M3_RECOVERY):null;
+const testToken=process.env.FLOWAY_M3_TEST_TOKEN,otherToken=process.env.FLOWAY_M3_OTHER_TOKEN;
+const db=new pg.Client({connectionString:process.env.DATABASE_URL});let dbConnected=false;
 const channel=process.env.FLOWAY_M3_CHANNEL,key=process.env.FLOWAY_M3_STORE_KEY,region=process.env.FLOWAY_M3_REGION;
-assert.ok(password&&ownerCode&&readerCode&&channel&&key&&region);
 try{
+ assert.ok(password&&ownerCode&&readerCode&&channel&&key&&region&&otherCode&&testToken&&otherToken);await db.connect();dbConnected=true;
  let port;
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
@@ -32,7 +36,7 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json(),tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0;
+ const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,forceDuplicate=false,uncertain=null;
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))})}
  ws.addEventListener('message',e=>{
    const m=JSON.parse(e.data);
@@ -42,9 +46,27 @@ try{
      dialogs++;send('Page.handleJavaScriptDialog',{accept:true}).catch(x=>errors.push(String(x)));
    }else if(m.method==='Fetch.requestPaused'){
      const id=m.params.requestId;
-     const fail=intercept&&m.params.request.url.startsWith(origin+'/admin/products?');
-     if(fail)intercept=false;
-     (fail?send('Fetch.fulfillRequest',{requestId:id,responseCode:503,responseHeaders:[{name:'Content-Type',value:'application/json'},{name:'Cache-Control',value:'no-store'}],body:Buffer.from(JSON.stringify({message:'Temporary test failure'})).toString('base64')}):send('Fetch.continueRequest',{requestId:id})).catch(x=>errors.push(String(x)));
+     const req=m.params.request,receipt=req.url===origin+'/floway/staff/catalog/receipt';
+     const fail=intercept&&req.url.startsWith(origin+'/admin/products?');
+     let action;
+     if(fail){intercept=false;action=send('Fetch.fulfillRequest',{requestId:id,responseCode:503,responseHeaders:[{name:'Content-Type',value:'application/json'},{name:'Cache-Control',value:'no-store'}],body:Buffer.from(JSON.stringify({message:'Temporary test failure'})).toString('base64')})}
+     else if(forceDuplicate&&req.url===origin+'/admin/products'&&req.method==='POST'&&m.params.responseStatusCode===undefined){
+       const body=JSON.parse(req.postData);body.handle=process.env.FLOWAY_M3_DUP_HANDLE;
+       const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));
+       uncertain={path:'/admin/products',key:headers['x-floway-request-key'],version:headers['x-floway-catalog-version'],body};
+       action=send('Fetch.continueRequest',{requestId:id,postData:Buffer.from(JSON.stringify(body)).toString('base64')});
+     }else if(forceDuplicate&&req.url===origin+'/admin/products'&&m.params.responseStatusCode!==undefined){
+       uncertain.status=m.params.responseStatusCode;forceDuplicate=false;action=send('Fetch.continueResponse',{requestId:id});
+     }
+     else if(lossPath&&req.url===origin+lossPath&&req.method==='POST'&&m.params.responseStatusCode!==undefined){
+       // Actual server response exists; lose it at the browser transport.
+       const headers=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k.toLowerCase(),v]));
+       captured={path:lossPath,key:headers['x-floway-request-key'],version:headers['x-floway-catalog-version'],body:JSON.parse(req.postData),status:m.params.responseStatusCode};
+       lossPath=null;action=send('Fetch.failRequest',{requestId:id,errorReason:'ConnectionReset'});
+     }else if(receipt&&loseReceipt){loseReceipt=false;action=send('Fetch.failRequest',{requestId:id,errorReason:'ConnectionReset'})}
+     else if(receipt&&invalidReceipt){invalidReceipt=false;const headers=Object.entries(req.headers).filter(([k])=>k.toLowerCase()!=='authorization').map(([name,value])=>({name,value}));headers.push({name:'Authorization',value:'Bearer invalid-session'});action=send('Fetch.continueRequest',{requestId:id,headers})}
+     else action=send(m.params.responseStatusCode!==undefined?'Fetch.continueResponse':'Fetch.continueRequest',{requestId:id});
+     action.catch(x=>errors.push(String(x)));
    }
  });
  async function evaluate(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,'Browser evaluation failed: '+(r.exceptionDetails?.text??''));return r.result.value}
@@ -56,7 +78,8 @@ try{
  async function click(selector){const s=JSON.stringify(selector);await waitFor('(()=>{const n=document.querySelector('+s+');return !!n&&!n.disabled})()');await evaluate('document.querySelector('+s+').click()');}
  async function fill(selector,value){const s=JSON.stringify(selector),v=JSON.stringify(value);await waitFor('!!document.querySelector('+s+')');await evaluate('(()=>{const n=document.querySelector('+s+');n.value='+v+';n.dispatchEvent(new Event("input",{bubbles:true}));n.dispatchEvent(new Event("change",{bubbles:true}));return true})()')}
  async function tick(selector){const s=JSON.stringify(selector);await evaluate('(()=>{const n=document.querySelector('+s+');if(!n.checked)n.click();return n.checked})()')}
- async function notice(text,ms=30000){await waitFor('document.querySelector("#notice").textContent.includes('+JSON.stringify(text)+')',ms);await waitIdle()}
+ async function notice(text,ms=30000){await waitFor('document.querySelector("#notice").textContent.includes('+JSON.stringify(text)+')',ms);await waitIdle();assert.equal(await evaluate('(()=>{const n=document.querySelector("#notice"),r=n.getBoundingClientRect(),s=getComputedStyle(n);return r.width>0&&r.height>0&&r.top>=0&&r.bottom<=innerHeight+1&&r.left>=0&&r.right<=innerWidth+1&&s.visibility==="visible"&&s.display!=="none"&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===n})()'),true,'Notice actually visible in viewport')}
+
  async function noOverflow(){assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true);assert.equal(await evaluate('document.documentElement.lang'),'ru')}
  async function allWidths(prefix,scrollSelector){for(const width of [320,390,768,1440]){await viewport(width);await evaluate(scrollSelector?'document.querySelector('+JSON.stringify(scrollSelector)+').scrollIntoView({block:"start"})':'window.scrollTo(0,0)');await noOverflow();await screenshot(prefix+'-'+width)}}
  async function signIn(email,code){
@@ -72,29 +95,78 @@ try{
    const r=await fetch(origin+'/store/products/'+id+'?region_id='+region+'&fields=id,*variants.calculated_price',{headers:{'x-publishable-api-key':key},signal:AbortSignal.timeout(15000)});
    assert.equal(r.status,status);return r.json();
  }
+ async function native(path,{method='GET',body,token=testToken,headers={},status=200}={}){
+   const r=await fetch('http://127.0.0.1:9001'+path,{method,headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+   assert.equal(r.status,status,path);return r.json();
+ }
+ async function otherWrite(path,body){const {version}=await native('/floway/staff/catalog/version',{token:otherToken});return native(path,{method:'POST',body,token:otherToken,headers:{'x-floway-catalog-version':version,'x-floway-request-key':randomUUID()}})}
+ async function receiptState(record,result){
+   assert.ok(record.key&&record.version&&record.body);
+   let rows;for(let i=0;i<30;i++){rows=(await db.query("select result,entity from floway_core.audit where change->>'requestKey'=$1",[record.key])).rows;if(rows.length===1&&rows[0].result===result)break;await sleep(100)}
+   assert.equal(rows.length,1);assert.equal(rows[0].result,result);return rows[0].entity;
+ }
+ async function startLoss(path){lossPath=path;loseReceipt=true;captured=null;await send('Fetch.enable',{patterns:[{urlPattern:origin+path,requestStage:'Response'},{urlPattern:origin+'/floway/staff/catalog/receipt',requestStage:'Request'}]})}
+ async function lost(){await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(captured);assert.equal(captured.status,200);return captured}
+ async function replayNative(record,result){const r=await native(record.path,{method:'POST',body:record.body,headers:{'x-floway-catalog-version':record.version,'x-floway-request-key':record.key},status:409});assert.equal(r.result,result);return r}
+ async function conflict(name){await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle();await notice('Конфликт');await screenshot('write-conflict-'+name+'-1440');await click('#apply-conflict');await notice('Изменения перенесены')}
  await send('Page.enable');await send('Runtime.enable');await send('DOM.enable');await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
  await viewport(390);await send('Page.navigate',{url:origin+'/floway/catalog-admin'});await waitFor('!!document.querySelector("#email")');await screenshot('login-390');
+ if(recoveryFixture){
+   // Reopen the encrypted browser outbox saved by the earlier real Chromium
+   // session; it contains no token, MFA secret or plaintext draft.
+   await evaluate('(()=>{for(const [k,v] of Object.entries('+JSON.stringify(recoveryFixture.envelope)+'))sessionStorage.setItem(k,v);return true})()');
+   await signIn('staff@example.invalid',ownerCode);await waitFor('!!document.querySelector("#retry-operation")');
+   const before=await receiptState(recoveryFixture.record,'reconciled');assert.ok(before);
+   const n=()=>db.query('select count(*)::int as n from product where handle=$1 and deleted_at is null',[recoveryFixture.record.body.handle]);
+   assert.equal((await n()).rows[0].n,1);await click('#retry-operation');await notice('Сверка завершена. Итог записи не определён');
+   assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal((await n()).rows[0].n,1);await screenshot('reconciled-recovery-390');
+   await click('#nav-categories');await waitIdle();await click('#new-category');await fill('#category-name','After reconciliation '+title);await click('#save-category');await notice('Категория сохранена');
+   assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',['After reconciliation '+title])).rows[0].n,1);
+   passMessage='PASS Chromium reconciled receipt, no replay, subsequent valid mutation';
+ }else{
  await signIn('staff@example.invalid',ownerCode);await allWidths('products');
  // Verify actual keyboard focus without resizing controls.
- await viewport(320);await evaluate('document.querySelector("#search").focus()');
- await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
- assert.equal(await evaluate('document.activeElement?.id'),'search-submit');
- assert.equal(await evaluate('getComputedStyle(document.activeElement).borderWidth'),'2px');
- assert.notEqual(await evaluate('getComputedStyle(document.activeElement).outlineStyle'),'none');await screenshot('keyboard-focus-320');
+ for(const width of [320,390,768,1440]){
+   await viewport(width);await evaluate('document.querySelector("#search").focus()');
+   const metrics='(()=>{const n=document.querySelector("#search-submit"),r=n.getBoundingClientRect(),s=getComputedStyle(n);return {geometry:[r.x,r.y,r.width,r.height],border:s.borderColor,width:s.borderWidth,outline:s.outlineStyle}})()';
+   const before=await evaluate(metrics);
+   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+   assert.equal(await evaluate('document.activeElement?.id'),'search-submit');
+   const after=await evaluate(metrics);assert.equal(after.width,before.width);assert.equal(after.width,'2px');assert.notEqual(after.border,before.border);assert.equal(after.border,'rgb(255, 211, 106)');assert.equal(after.outline,'none');assert.deepEqual(after.geometry,before.geometry);await screenshot('keyboard-focus-'+width);
+ }
+ await viewport(320);
  // Actual read error and explicit recovery.
  intercept=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products?*'}]});await click('#refresh-products');await waitFor('!!document.querySelector("#retry-list")');await waitIdle();await screenshot('list-error-320');await send('Fetch.disable');await click('#retry-list');await waitIdle();
  // Create category, child, reorder/rename, then remove the unreferenced child.
  await click('#nav-categories');await waitIdle();await allWidths('categories');
- await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await fill('#category-name',catName);await fill('#category-rank','0');await tick('#category-active');await click('#save-category');await notice('Категория сохранена');
+ await click('#new-category');await waitFor('!!document.querySelector("#category-name")');await fill('#category-name',catName);await fill('#category-rank','0');await tick('#category-active');
+ // The second worker advances the epoch; the stale create must preserve fields.
+ const bump=await otherWrite('/admin/product-categories',{name:'Conflict witness '+title,handle:'witness-'+randomUUID(),is_active:false});
+ await click('#save-category');await conflict('category-create');assert.equal(await evaluate('document.querySelector("#category-name").value'),catName);
+ await startLoss('/admin/product-categories');await click('#save-category');const categoryLoss=await lost();const categoryEntity=await receiptState(categoryLoss,'success');
+ const catCount=async()=>Number((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',[catName])).rows[0].n);
+ assert.equal(await catCount(),1);await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await catCount(),1);assert.equal((await replayNative(categoryLoss,'success')).entity,categoryEntity);
  await click('#nav-categories');await waitIdle();
  const categoryId=await evaluate('[...document.querySelectorAll("[data-category-id]")].find(n=>n.textContent==='+JSON.stringify(catName)+')?.dataset.categoryId');assert.ok(categoryId);
  await click('#new-category');await waitFor('!!document.querySelector("#category-parent")');await fill('#category-name',childName);await fill('#category-parent',categoryId);await fill('#category-rank','2');await tick('#category-active');await click('#save-category');await notice('Категория сохранена');
- await fill('#category-name',childName+' изменена');await fill('#category-rank','1');await click('#save-category');await notice('Категория сохранена');await screenshot('category-edit-1440');
+ await fill('#category-name',childName+' изменена');await fill('#category-rank','1');
+ await otherWrite('/admin/product-categories/'+categoryId,{rank:3});await click('#save-category');await conflict('category-edit');assert.equal(await evaluate('document.querySelector("#category-name").value'),childName+' изменена');await click('#save-category');await notice('Категория сохранена');await screenshot('category-edit-1440');
  await click('#remove-category');await notice('Категория удалена');assert.equal(await evaluate('![...document.querySelectorAll("[data-category-id]")].some(n=>n.textContent==='+JSON.stringify(childName+' изменена')+')'),true);
  // Draft creation and exact price input.
  await click('#nav-products');await waitIdle();await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();
  await fill('#product-title',title);await fill('#product-price','3999,999');await fill('#product-channel',channel);await click('#save-product');await notice('не более двух знаков');
- await fill('#product-price','3999,99');await fill('#product-old-price','4500');await fill('#product-description','Синтетическое описание');await fill('#product-composition','Ель, хлопок');await fill('#product-unit','шт.');await fill('#product-country','RU');await fill('#product-length','45');await fill('#product-count','5');await tick('#cat-'+categoryId);await click('#save-product');await notice('Карточка сохранена');
+ await fill('#product-price','3999,99');await fill('#product-old-price','4500');await fill('#product-description','Синтетическое описание');await fill('#product-composition','Ель, хлопок');await fill('#product-unit','шт.');await fill('#product-country','RU');await fill('#product-length','45');await fill('#product-count','5');await tick('#cat-'+categoryId);
+ await otherWrite('/admin/product-categories/'+categoryId,{rank:4});await click('#save-product');await conflict('product-create');assert.equal(await evaluate('document.querySelector("#product-title").value'),title);
+ await startLoss('/admin/products');await click('#save-product');const productLoss=await lost();const productEntity=await receiptState(productLoss,'success');
+ const countProduct=async()=>Number((await db.query('select count(*)::int as n from product where handle=$1 and deleted_at is null',[productLoss.body.handle])).rows[0].n);
+ assert.equal(await countProduct(),1);
+ // Recovery request reaches the actual server with an invalid session, not a
+ // mocked 401. The encrypted outbox survives logout, actor change and reload.
+ invalidReceipt=true;await click('#retry-operation');await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');await send('Fetch.disable');
+ const envelope=await evaluate('JSON.stringify(sessionStorage)');assert.ok(envelope.includes('ciphertext'));assert.ok(!envelope.includes(productLoss.body.handle)&&!envelope.includes(password)&&!envelope.includes(testToken));
+ await signIn('second-owner@example.invalid',otherCode);assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal(await countProduct(),1);
+ await click('#account button');await waitFor('!!document.querySelector("#email")');const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');
+ await signIn('staff@example.invalid',ownerCodes[0]);await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
  await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');
  await search(title);const source=await productId(title);await store(source,404);await openProduct(title);
  await click('#publish-product');await notice('ready main photo');await screenshot('publish-refused-1440');
@@ -109,11 +181,19 @@ try{
    await click('#save-gallery');await notice('Фотографии сохранены',45000);
  }
  await upload(images[0]);await upload(images[1]);await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
- await evaluate('document.querySelectorAll("#photo-list .photo")[1].querySelectorAll("button")[2].click()');await waitIdle();await click('#save-gallery');await notice('Фотографии сохранены');
+ await evaluate('document.querySelectorAll("#photo-list .photo")[1].querySelectorAll("button")[2].click()');await waitIdle();
+ await otherWrite('/admin/product-categories/'+categoryId,{rank:5});await click('#save-gallery');await conflict('gallery');
+ await startLoss('/floway/staff/assets/product/'+source);await click('#save-gallery');const galleryLoss=await lost();assert.equal(await receiptState(galleryLoss,'success'),source);
+ const galleryState=async()=>(await db.query('select asset_id::text as id from floway_core.product_asset where product_id=$1 order by rank',[source])).rows.map(x=>x.id);
+ assert.deepEqual(await galleryState(),galleryLoss.body.ids);await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');assert.deepEqual(await galleryState(),galleryLoss.body.ids);await replayNative(galleryLoss,'success');assert.deepEqual(await galleryState(),galleryLoss.body.ids);
  await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
  await allWidths('gallery','#gallery-panel');
  await click('#publish-product');await notice('Товар опубликован');const published=await store(source,200);assert.equal(Number(published.product.variants[0].calculated_price.calculated_amount),3999.99);
- await fill('#product-price','4200,50');await click('#save-product');await notice('Карточка сохранена');assert.equal(Number((await store(source,200)).product.variants[0].calculated_price.calculated_amount),4200.5);
+ // Definitive pre-workflow validation advances epoch but must keep dirty data.
+ await fill('#product-description','');await click('#save-product');await notice('Publication requires');await waitFor('!!document.querySelector("#conflict-panel")');await screenshot('pre-workflow-refusal-1440');
+ assert.equal((await native('/admin/products/'+source)).product.description,'Синтетическое описание');
+ await click('#apply-conflict');assert.equal(await evaluate('document.querySelector("#product-description").value'),'');await fill('#product-description','Синтетическое описание');await click('#save-product');await notice('Карточка сохранена');
+ await fill('#product-price','4200,50');await otherWrite('/admin/products/'+source,{description:'Независимая правка '+title});await click('#save-product');await conflict('product-edit');assert.equal(await evaluate('document.querySelector("#product-description").value'),'Независимая правка '+title);await click('#save-product');await notice('Карточка сохранена');assert.equal((await native('/admin/products/'+source)).product.description,'Независимая правка '+title);assert.equal(Number((await store(source,200)).product.variants[0].calculated_price.calculated_amount),4200.5);
  await allWidths('product-published');
  await click('#duplicate-product');await notice('Создан отдельный черновик');await waitFor('document.querySelector("#product-title")?.value==='+JSON.stringify(title+' — копия'));await screenshot('duplicate-draft-1440');
  await search(title);const duplicate=await productId(title+' — копия');assert.notEqual(duplicate,source);await store(duplicate,404);await openProduct(title);
@@ -127,7 +207,44 @@ try{
  await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
  await allWidths('reader-product');
  await click('#nav-categories');await waitIdle();assert.equal(await evaluate('!document.querySelector("#new-category")'),true);await byText('[data-category-id]',catName);await waitFor('!!document.querySelector("#category-name")');assert.equal(await evaluate('document.querySelector("#category-name").disabled&&!document.querySelector("#remove-category")'),true);await screenshot('reader-category-1440');
- assert.ok(dialogs>=4,'Deliberate publish/remove confirmations');assert.deepEqual(errors,[]);
+ assert.ok(dialogs>=4,'Deliberate publish/remove confirmations');
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes[1]);
+ await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();await fill('#product-title','Native duplicate handle '+title);await fill('#product-channel',channel);
+ assert.ok(process.env.FLOWAY_M3_DUP_HANDLE);forceDuplicate=true;
+ await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products',requestStage:'Request'},{urlPattern:origin+'/admin/products',requestStage:'Response'}]});
+ await click('#save-product');await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(uncertain);
+ assert.ok([400,409,422].includes(uncertain.status));await receiptState(uncertain,'failed_or_unknown');
+ assert.equal((await db.query('select count(*)::int as n from product where handle=$1 and deleted_at is null',[uncertain.body.handle])).rows[0].n,1);
+ await send('Fetch.disable');await click('#retry-operation');await notice('Результат операции требует сверки');
+ assert.equal(await evaluate('!!document.querySelector("#retry-operation")'),true);await screenshot('native-uncertain-1440');
+ const uncertainEnvelope=await evaluate('Object.fromEntries(Object.entries(sessionStorage))');
+ await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'browser-recovery-ci.json'),JSON.stringify({envelope:uncertainEnvelope,record:uncertain}),{mode:0o600,flag:'wx'});
+ assert.deepEqual(errors,[]);
  const files=(await readdir(out)).filter(n=>n.endsWith('.png'));assert.ok(files.length>=25,'Complete M3 visual evidence');
- console.log('PASS A-01 Chromium owner/reader MFA, category CRUD and reference refusal, draft/publish, actual upload/order/preview, edit price, duplicate/hidden, read retry, keyboard and four responsive widths; '+files.length+' PNG');
-}finally{if(ws)ws.close();browser.kill();await new Promise(resolve=>{if(browser.exitCode!==null||browser.signalCode!==null)resolve();else browser.once('close',resolve)});await rm(dir,{recursive:true,force:true})}
+ passMessage='PASS A-01 Chromium owner/reader MFA, category CRUD and reference refusal, draft/publish, actual upload/order/preview, edit price, duplicate/hidden, read retry, keyboard and four responsive widths; '+files.length+' PNG';
+ }
+}finally{
+ // Close the DevTools transport and terminate the complete detached process
+ // group. Chromium child exit/profile cleanup can lag the browser parent.
+ let transportError;try{if(ws&&ws.readyState!==WebSocket.CLOSED){
+   const closed=new Promise(resolve=>ws.addEventListener('close',resolve,{once:true}));
+   if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({id:900000000,method:'Browser.close'}));
+   await Promise.race([closed,sleep(2000)]);
+   if(ws.readyState!==WebSocket.CLOSED){ws.close();await Promise.race([closed,sleep(2000)])}
+   assert.equal(ws.readyState,WebSocket.CLOSED,'CDP transport closed');
+ }}catch(e){transportError=e}
+ const groupAlive=()=>{
+   if(!browser.pid)return false;
+   const ps=spawnSync('ps',['-eo','pgid=,stat='],{encoding:'utf8'});assert.equal(ps.status,0);
+   return ps.stdout.split('\n').some(line=>{const [pgid,state]=line.trim().split(/\s+/);return Number(pgid)===browser.pid&&state&&!state.startsWith('Z')});
+ };
+ const signal=sig=>{if(browser.pid)try{process.kill(-browser.pid,sig)}catch(e){if(e.code!=='ESRCH')throw e}};
+ const waitGroup=async ms=>{const end=Date.now()+ms;while(groupAlive()&&Date.now()<end)await sleep(100);return !groupAlive()};
+ if(!await waitGroup(2000)){signal('SIGTERM');if(!await waitGroup(4000)){signal('SIGKILL');assert.ok(await waitGroup(4000),'Chromium process group terminated')}}
+ assert.ok(browser.exitCode!==null||browser.signalCode!==null||startError,'Chromium parent exited');
+ await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:150});
+ await assert.rejects(stat(dir),e=>e.code==='ENOENT');
+ if(dbConnected)await db.end();
+ if(transportError)throw transportError;
+}
+console.log(passMessage);

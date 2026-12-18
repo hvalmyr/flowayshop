@@ -365,6 +365,80 @@ await admin('/admin/product-categories/'+root.id,{is_active:false});
 await assertStaffPreview(b,linkedPreview,reader);
 await request(b,'/floway/images/'+upload.id,{expected:[404]});
 await admin('/admin/product-categories/'+root.id,{is_active:true});
+// Complete A-01 security matrix, using independent real staff identities and
+// actual unlinked/linked ready assets. Every denied request is non-mutating.
+const secondEnrollment=await enroll(request,b,'second-owner@example.invalid',password);
+const secondOwner=secondEnrollment.token;
+const matrixSettings=(await enroll(request,a,'settings-matrix@example.invalid',password)).token;
+const unfinished=(await request(a,'/auth/user/emailpass',{method:'POST',body:{email,password}})).data;
+assert.equal(unfinished.mfa_required,true);
+const invalidToken=staff.split('.').map((part,i)=>i===2?(part[0]==='A'?'B':'A')+part.slice(1):part).join('.');
+const matrixDb=new pg.Client({connectionString:process.env.DATABASE_URL});await matrixDb.connect();
+const matrixVersion='/floway/staff/catalog/version';
+const matrixEpoch=(await request(a,matrixVersion,{token:staff})).data.version;
+const sessionPath='/floway/staff/catalog/session',receiptPath='/floway/staff/catalog/receipt';
+const secondSession=(await request(b,sessionPath,{token:secondOwner})).data;
+const firstSession=(await request(a,sessionPath,{token:staff})).data;
+assert.notEqual(firstSession.actor,secondSession.actor);assert.ok(firstSession.recoveryKey!==secondSession.recoveryKey);
+const readOnlySession=(await request(a,sessionPath,{token:reader})).data;assert.equal(readOnlySession.recoveryKey,undefined);
+const matrixKey=randomUUID(),matrixReceipt={actor:firstSession.actor,key:matrixKey,version:matrixEpoch,seal:false};
+const matrixPaths=[
+ ['GET',sessionPath],['GET',versionPath],['GET',previewPath],['GET',staffGalleryPath],['GET',linkedPreview],
+ ['POST',staffGalleryPath,{ids:[upload.id]}],['POST',duplicatePath,{}],['POST',removePath,{}],['POST',receiptPath,matrixReceipt],
+ ['GET','/admin/products'],['GET','/admin/products/'+product.id],['GET','/admin/product-categories'],['GET','/admin/product-categories/'+root.id],
+ ['POST','/admin/products',{title:'Denied matrix'}],['POST','/admin/products/'+product.id,{title:'Denied matrix'}],['POST','/admin/product-categories',{name:'Denied matrix'}],['POST','/admin/product-categories/'+root.id,{name:'Denied matrix'}]
+];
+async function denied(method,path,token,body,expected=[401,403]){
+ const r=await fetch(b+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'content-type':'application/json'}),'x-floway-catalog-version':matrixEpoch,'x-floway-request-key':matrixKey},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+ assert.ok(expected.includes(r.status),method+' '+path+' returned '+r.status);
+ const text=await r.text();assert.ok(!text.includes(originalKey)&&!text.includes(firstSession.recoveryKey)&&!text.includes('derivative_key')&&!text.includes('original_key'));
+ assert.notEqual(r.headers.get('content-type'),'image/webp');
+}
+async function matrixSnapshot(){
+ const result={};for(const table of ['product','product_category','floway_core.asset','floway_core.product_asset','floway_core.catalog_boundary','floway_core.audit']){
+   result[table]=(await matrixDb.query("select md5(coalesce(string_agg(to_jsonb(t)::text,',' order by to_jsonb(t)::text),'')) as digest from "+table+' t')).rows[0].digest;
+ }return result;
+}
+try{
+ const before=await matrixSnapshot();
+ for(const [method,path,body] of matrixPaths){
+   for(const t of [undefined,invalidToken,unfinished.token,matrixSettings])await denied(method,path,t,body);
+   if(method==='POST'||path===previewPath)await denied(method,path,reader,body);
+   else if(path===linkedPreview)await assertStaffPreview(b,path,reader);
+   else await request(b,path,{token:reader});
+   // A registered alternate method must not bypass staffBoundary or fall
+   // through to a native write. 404/405 are acceptable route-level denials.
+   await denied('DELETE',path,staff,undefined,[403,404,405]);
+ }
+ for(const path of ['/admin/products/batch','/admin/products/import','/admin/products/'+product.id+'/variants','/admin/product-categories/'+root.id+'/products','/floway/staff/assets/'+upload.id+'/original'])await denied('POST',path,staff,{},[403,404,405]);
+ await denied('GET',previewPath,secondOwner,undefined,[404]);
+ await denied('POST',receiptPath,secondOwner,matrixReceipt,[400]);
+ assert.deepEqual(await matrixSnapshot(),before,'Denied requests leave native catalog, asset ownership, epoch and audit unchanged');
+ // The other owner may read linked derivatives but not the private original,
+ // nor copy the first owner's gallery links when duplicating the product.
+ await assertStaffPreview(b,linkedPreview,secondOwner);
+ const beforeOwnership=(await matrixDb.query('select owner,original_key,derivative_key from floway_core.asset where id=$1',[placeholder.id])).rows;
+ const secondDuplicate=(await request(b,duplicatePath,{method:'POST',token:secondOwner,body:{}})).data;
+ assert.equal(secondDuplicate.copiedPhotos,0);assert.equal(secondDuplicate.skippedPhotos,1);
+ assert.deepEqual((await request(a,'/floway/staff/assets/product/'+secondDuplicate.product.id,{token:secondOwner})).data.ids,[]);
+ assert.deepEqual((await request(a,'/floway/staff/assets/product/'+strictDraft.id,{token:staff})).data.ids,[placeholder.id]);
+ assert.deepEqual((await matrixDb.query('select owner,original_key,derivative_key from floway_core.asset where id=$1',[placeholder.id])).rows,beforeOwnership);
+ const unattachedBytes=await sharp({create:{width:18,height:28,channels:3,background:'#124678'}}).png().toBuffer();
+ const unattached=(await request(a,'/floway/staff/assets',{method:'POST',token:staff,body:{data:unattachedBytes.toString('base64')},expected:[202]})).data;
+ const worker=spawnSync('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:process.env,stdio:'inherit',timeout:45000});assert.equal(worker.status,0);
+ await assertStaffPreview(a,'/floway/staff/assets/'+unattached.id+'/preview',staff);
+ await denied('GET','/floway/staff/assets/'+unattached.id+'/preview',secondOwner,undefined,[404]);
+ assert.equal((await matrixDb.query('select count(*)::int as n from floway_core.product_asset where asset_id=$1',[unattached.id])).rows[0].n,0);
+ const orig=(await matrixDb.query('select original_key,derivative_key from floway_core.asset where id=$1',[unattached.id])).rows[0];
+ for(const k of Object.values(orig)){const r=await fetch('http://127.0.0.1:8333/floway-m1/'+k,{signal:AbortSignal.timeout(10000)});assert.ok([401,403].includes(r.status));}
+ // Actor-scoped receipts and explicit abandonment fence a late arrival.
+ const epoch=(await request(a,matrixVersion,{token:staff})).data.version,k=randomUUID(),p={actor:firstSession.actor,key:k,version:epoch,seal:false};
+ assert.equal((await request(b,receiptPath,{method:'POST',token:staff,body:p})).data.result,'unrecorded');
+ assert.equal((await request(b,receiptPath,{method:'POST',token:staff,body:{...p,seal:true}})).data.result,'rolled_back');
+ const late=await request(a,'/admin/products/'+product.id,{method:'POST',token:staff,version:epoch,requestKey:k,body:{title:'Late request must not execute'},expected:[409]});assert.equal(late.data.code,'request_key_conflict');
+ assert.equal((await request(b,'/admin/products/'+product.id,{token:staff})).data.product.title,product.title);
+}finally{await matrixDb.end()}
+console.log('PASS A-01 native security matrix: owner/second owner/reader/settings/anonymous/incomplete MFA/invalid session, denied methods, immutable DB and private objects');
 console.log('PASS A-01 role-scoped ready derivative preview, linked hidden product and unlinked denial');
 const images=(await request(b,'/floway/images/product/'+product.id)).data;assert.deepEqual(images.ids,[upload.id]);
 const img=await fetch(b+'/floway/images/'+upload.id,{signal:AbortSignal.timeout(15000)});
@@ -565,7 +639,7 @@ try {
 // live API writes and the same real private image worker, separate evidence.
 const m3Worker=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
 try{
-  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:240000});
+  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:product.handle,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_OWNER_CODES:JSON.stringify(staffEnrollment.codes.slice(1,5)),FLOWAY_M3_OTHER_CODE:secondEnrollment.codes[0],FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:360000});
   const code=await new Promise((resolve,reject)=>{m3Browser.once('error',reject);m3Browser.once('close',resolve)});
   assert.equal(code,0,'M3 actual browser probe');
   assert.equal(m3Worker.exitCode,null,'M3 asset worker must remain active');
@@ -575,10 +649,11 @@ console.log('PASS M3 real admin browser, native MFA, owner CRUD and reader-only 
 // Trigger a real native workflow rejection (duplicate handle) after the
 // guard admits a valid body. The wrapper has no authoritative rollback
 // signal, so conservatively retain uncertainty until offline reconciliation.
-const duplicate=productBody('draft',true,child.id,'duplicate-handle');
-duplicate.handle=product.handle;
-const failedEpoch=(await request(a,versionPath,{token:staff})).data.version,failedKey=randomUUID();
-await request(a,'/admin/products',{method:'POST',token:staff,version:failedEpoch,requestKey:failedKey,body:duplicate,expected:[400,409,422,500]});
+const browserRecovery=JSON.parse(await readFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'browser-recovery-ci.json'),'utf8'));
+const {body:duplicate,version:failedEpoch,key:failedKey,status:failedStatus}=browserRecovery.record;
+assert.equal(duplicate.handle,product.handle);assert.ok([400,409,422,500].includes(failedStatus));
+const ownerSession=(await request(a,'/floway/staff/catalog/session',{token:staff})).data;
+const recoveryReceipt=await request(b,'/floway/staff/catalog/receipt',{method:'POST',token:staff,body:{actor:ownerSession.actor,key:failedKey,version:failedEpoch,seal:false}});assert.equal(recoveryReceipt.data.result,'failed_or_unknown');
 const evidenceDb=new pg.Client({connectionString:process.env.DATABASE_URL});await evidenceDb.connect();
 let pending;
 try{
@@ -615,5 +690,5 @@ try{
   }
   console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
 }finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
-await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate}}),{mode:0o600,flag:'wx'});
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{ownerCode:staffEnrollment.codes[3],otherCode:secondEnrollment.codes[1],readerCode:readerEnrollment.codes[1],channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

@@ -1,9 +1,9 @@
 import type {MedusaRequest,MedusaResponse,AuthenticatedMedusaRequest} from '@medusajs/framework/http';
 import {ContainerRegistrationKeys} from '@medusajs/framework/utils';
 import {createProductsWorkflow,deleteProductCategoriesWorkflow} from '@medusajs/medusa/core-flows';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHmac} from 'node:crypto';
 import {flowayDb,rows} from './floway-db';
-import {beginNativeMutation,finishNativeMutation,previousCatalogRequest} from './catalog-boundary';
+import {beginNativeMutation,finishNativeMutation,previousCatalogRequest,recoverCatalogRequest} from './catalog-boundary';
 import type {NativeMutation} from './catalog-boundary';
 import {validCatalogVersion} from './catalog-version';
 import {validRequestKey,catalogRequest} from './catalog-request';
@@ -21,7 +21,20 @@ const rejection=(status:number,message:string):Outcome=>({status,entity:null,bod
 export async function catalogSession(req:MedusaRequest,res:MedusaResponse){
   const [record]=await rows<{role:string}>(flowayDb(req.scope),'select role from floway_core.staff_role where actor_id=? and active=true',[actor(req)]);
   if(record?.role!=='owner'&&record?.role!=='catalog_reader'){res.status(403).json({message:'Forbidden'});return;}
-  res.json({role:record.role});
+  const id=actor(req);
+  // The local browser may keep an encrypted catalog draft, not credentials.
+  // Only a completed MFA challenge for this actor can obtain its decryption key.
+  if(record.role==='owner'){
+    const secret=process.env.COOKIE_SECRET;
+    if(!secret||secret.length<32){res.status(503).json({message:'Recovery unavailable'});return;}
+    res.json({role:record.role,actor:id,recoveryKey:createHmac('sha256',secret).update('floway/catalog-recovery/v1:'+id).digest('base64')});return;
+  }
+  res.json({role:record.role,actor:id});
+}
+export async function catalogReceipt(req:MedusaRequest,res:MedusaResponse){
+  const body=obj(req.body);
+  if(!req.is('application/json')||!body||body.actor!==actor(req)||!validRequestKey(body.key)||!validCatalogVersion(body.version)||typeof body.seal!=='boolean'||Object.keys(body).length!==4){res.status(400).json({message:'Invalid recovery request'});return;}
+  res.json(await recoverCatalogRequest(flowayDb(req.scope),actor(req),body.key,body.version,body.seal));
 }
 // Explicit custom operations use the same durable marker, audit and
 // request receipt as native POST, with no silent retry or rollback guess.

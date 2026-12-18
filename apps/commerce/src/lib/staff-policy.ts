@@ -7,6 +7,7 @@ const channels=/^\/admin\/api-keys\/[A-Za-z0-9_-]+\/sales-channels$/;
 const settings=/^\/floway\/staff\/settings\/(?:season|contacts|delivery_payment_page|delivery|pickup|promotions|banners|collections)$/;
 export function permitted(role:StaffRole,method:string,path:string):boolean{
   if(/^\/floway\/staff\/assets\/[a-f0-9-]{36}\/retry$/.test(path))return role==='owner'&&method==='POST';
+  if(path==='/floway/staff/catalog/receipt')return role==='owner'&&method==='POST';
   if(path==='/floway/staff/catalog/version'||path==='/floway/staff/catalog/session')return method==='GET'&&(role==='owner'||role==='catalog_reader');
   if(/^\/floway\/staff\/catalog\/products\/prod_[A-Za-z0-9]+\/duplicate$/.test(path))return role==='owner'&&method==='POST';
   if(/^\/floway\/staff\/catalog\/categories\/pcat_[A-Za-z0-9]+\/remove$/.test(path))return role==='owner'&&method==='POST';

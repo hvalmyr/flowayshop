@@ -2,12 +2,12 @@ export const ADMIN_JS = String.raw`
 'use strict';
 const main=document.getElementById('main'),nav=document.getElementById('nav'),account=document.getElementById('account'),notice=document.getElementById('notice'),replay=document.getElementById('replay');
 const base='/floway/staff/catalog';
-let token='',role='',busy=false,view='login',query='',page=0,edit=null,photoIds=[],savedPhotoIds=[],photoURLs=[],pendingUpload=null,pendingRequest=null,formDirty=false,galleryDirty=false,epoch=null,categories=[],refreshCurrent=null;
+let token='',role='',actor='',recoveryKey=null,busy=false,view='login',query='',page=0,edit=null,photoIds=[],savedPhotoIds=[],photoURLs=[],pendingUpload=null,pendingRequest=null,formDirty=false,galleryDirty=false,epoch=null,categories=[],refreshCurrent=null,formBaseline={},conflictDraft=null,currentId=null;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(cls)n.className=cls;return n};
 function append(parent,...children){for(const c of children)if(c)parent.append(c);return parent}
 function say(text,err=false){notice.textContent=text;notice.classList.toggle('error',err)}
 function clearPhotos(){for(const url of photoURLs)URL.revokeObjectURL(url);photoURLs=[]}
-function resetView(name){clearPhotos();main.replaceChildren();view=name;refreshCurrent=null;edit=null;photoIds=[];savedPhotoIds=[];pendingUpload=null;formDirty=false;galleryDirty=false}
+function resetView(name){clearPhotos();main.replaceChildren();view=name;refreshCurrent=null;formBaseline={};conflictDraft=null;currentId=null;edit=null;photoIds=[];savedPhotoIds=[];pendingUpload=null;formDirty=false;galleryDirty=false}
 function button(text,action,cls='',id=''){const b=el('button',text,cls);b.type='button';if(id)b.id=id;b.addEventListener('click',()=>run(action));return b}
 function submit(text,id){const b=el('button',text,'primary');b.type='submit';b.id=id;return b}
 function panel(title,cls=''){const p=el('section',undefined,'panel '+cls);if(title)p.append(el('h2',title));return p}
@@ -16,7 +16,7 @@ function opt(select,value,label,selected=false){const n=el('option',label);n.val
 function check(parent,id,label,checked=false,disabled=false){const l=el('label',undefined,'check'),n=el('input');n.type='checkbox';n.id=id;n.checked=checked;n.disabled=disabled;append(l,n,el('span',label));parent.append(l);return n}
 function formSubmit(form,action){form.addEventListener('submit',e=>{e.preventDefault();run(action)})}
 function owner(){return role==='owner'}
-function confirmLeave(){return (!formDirty&&!galleryDirty&&!pendingUpload)||window.confirm('Есть несохранённые изменения или загрузка. Перейти без сохранения?')}
+function confirmLeave(){return (!formDirty&&!galleryDirty&&!pendingUpload&&!conflictDraft)||window.confirm('Есть несохранённые изменения или загрузка. Перейти без сохранения?')}
 function header(){
  account.replaceChildren();nav.replaceChildren();nav.hidden=!role;
  if(!role)return;
@@ -26,7 +26,7 @@ function header(){
  products.setAttribute('aria-current',view.startsWith('product')?'page':'false');cats.setAttribute('aria-current',view.startsWith('category')?'page':'false');
  append(nav,products,cats);
 }
-function logout(){token='';role='';pendingRequest=null;replay.replaceChildren();resetView('login');header();loginView()}
+function logout(){token='';role='';actor='';recoveryKey=null;pendingRequest=null;replay.replaceChildren();resetView('login');header();loginView()}
 class HttpError extends Error{constructor(status,data){super(data?.message||('HTTP '+status));this.status=status;this.data=data}}
 async function api(path,method='GET',body,auth=token,headers={}){
  const r=await fetch(path,{method,headers:{...(auth?{Authorization:'Bearer '+auth}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(25000)});
@@ -36,38 +36,133 @@ async function api(path,method='GET',body,auth=token,headers={}){
  return {data,version:r.headers.get('x-floway-catalog-version')};
 }
 function version(v){if(typeof v!=='string'||!/^(0|[1-9][0-9]*)$/.test(v))throw Error('Версия каталога недоступна');return v}
+// A tab-local encrypted outbox survives reload and MFA reauthentication. The
+// only persisted bytes are ciphertext/IV; no auth token or credential is stored.
+const storageName=()=> 'floway.catalog.outbox.v1:'+actor;
+const encode=b=>btoa(Array.from(new Uint8Array(b),x=>String.fromCharCode(x)).join(''));
+const decode=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+async function savePending(p){
+ if(!actor||!recoveryKey)throw Error('Восстановление операции недоступно');
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(actor)},recoveryKey,new TextEncoder().encode(JSON.stringify(p)));
+ sessionStorage.setItem(storageName(),JSON.stringify({iv:encode(iv),ciphertext:encode(ciphertext)}));pendingRequest=p;drawReplay();
+}
+async function loadPending(session){
+ actor=session.actor;
+ if(typeof actor!=='string'||!actor)throw Error('Сотрудник не определён');
+ if(!owner())return;
+ recoveryKey=await crypto.subtle.importKey('raw',decode(session.recoveryKey),'AES-GCM',false,['encrypt','decrypt']);
+ const raw=sessionStorage.getItem(storageName());
+ if(raw){
+   try{const item=JSON.parse(raw);const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:decode(item.iv),additionalData:new TextEncoder().encode(actor)},recoveryKey,decode(item.ciphertext));
+     const p=JSON.parse(new TextDecoder().decode(bytes));if(p.actor!==actor||typeof p.key!=='string'||!p.path.startsWith('/'))throw Error();pendingRequest=p;
+   }catch{recoveryKey=null;throw Error('Сохранённая операция недоступна. Не начинайте новую запись; обратитесь к администратору.')}
+ }
+ drawReplay();
+}
+function clearPending(){sessionStorage.removeItem(storageName());pendingRequest=null;drawReplay()}
+function values(){return Object.fromEntries([...main.querySelectorAll('input[id]:not(:disabled):not([type=file]),textarea[id]:not(:disabled),select[id]:not(:disabled)')].filter(n=>n.closest('form')||n.closest('fieldset')).map(n=>[n.id,n.type==='checkbox'?n.checked:n.value]))}
+function draft(){
+ if(!formDirty&&!galleryDirty)return null;
+ const fields=Object.fromEntries(Object.entries(values()).filter(([k,v])=>v!==formBaseline[k]));
+ return {view,id:currentId,fields,gallery:galleryDirty?[...photoIds]:null};
+}
+async function loadDraftView(d){if(d.view==='product-detail')await productView(d.id);else if(d.view==='category-detail')await categoryView(d.id);else throw Error('Редактор недоступен')}
+// Pull fresh server values first. Never auto-apply old form data or gallery order.
+// Compare changed fields with current values; only explicit application updates
+// the editor, and the next save uses the newly read epoch.
+async function compareDraft(d){
+ await loadDraftView(d);
+ if(d.view!==view||d.id!==currentId||!main.querySelector('form.grid'))throw Error('Не удалось перечитать редактор');
+ conflictDraft=d;
+ const p=panel('Проверьте изменения перед повторным сохранением');p.id='conflict-panel';
+ p.append(el('p','Каталог перечитан. Сравните текущие данные с вашими изменениями. Запись не повторялась.'));
+ const current=values();
+ for(const [k,v] of Object.entries(d.fields)){
+   const n=document.getElementById(k),label=n?.closest('label')?.textContent||k;
+   p.append(el('p',label+': '+String(current[k]??'недоступно')+' → '+String(v),'conflict-values'));
+ }
+ if(d.gallery)p.append(el('p','Текущая галерея: '+savedPhotoIds.join(', ')+'\nВаш порядок: '+d.gallery.join(', '),'conflict-values'));
+ const apply=button('Применить мои изменения',async()=>{
+   for(const [k,v] of Object.entries(d.fields)){
+     const n=document.getElementById(k);
+     if(!n||n.disabled||(n.tagName==='SELECT'&&![...n.options].some(o=>o.value===v)))throw Error('Поле больше недоступно. Ваши изменения сохранены в сравнении.');
+   }
+   for(const [k,v] of Object.entries(d.fields)){const n=document.getElementById(k);if(n.type==='checkbox')n.checked=v;else n.value=v}
+   formDirty=Object.keys(d.fields).length>0;
+   if(d.gallery){photoIds=[...d.gallery];galleryDirty=true;renderGallery(document.getElementById('gallery-panel'),d.id)}
+   conflictDraft=null;p.remove();say('Изменения перенесены в редактор. Проверьте и сохраните вручную.');
+ },'primary','apply-conflict');
+ p.append(apply,button('Отменить мои изменения',async()=>{if(confirm('Отказаться от несохранённых изменений?')){conflictDraft=null;p.remove()}},'','discard-conflict'));
+ main.prepend(p);p.scrollIntoView({block:'start'});
+}
+async function recoverView(p,result){
+ const isProduct=p.path.includes('/products')||p.path.includes('/assets/product/');
+ const removed=p.path.endsWith('/remove');
+ if(result.result==='success'){
+   if(removed)await categoriesView();else if(isProduct&&result.entity?.startsWith('prod_'))await productView(result.entity);else if(result.entity?.startsWith('pcat_'))await categoryView(result.entity);else await productsView('',0);
+   return;
+ }
+ if(result.result==='reconciled'){
+   // A reconciliation closes the fence, not proof of success or rollback.
+   // Read the current catalog first; a new create must be a conscious choice.
+   if(isProduct)await productsView('',0);else await categoriesView();
+   if(p.draft){const d=p.draft;conflictDraft=d;const panelNode=panel('Данные предыдущей операции');panelNode.append(el('p',Object.entries(d.fields).map(([k,v])=>k+': '+String(v)).join('\n')+(d.gallery?'\nФото: '+d.gallery.join(', '):''),'conflict-values'),button('Сравнить с текущим редактором',async()=>{if(confirm('Вы проверили каталог и результат предыдущей операции?'))await compareDraft(d)},'','review-reconciled'));main.prepend(panelNode)}
+   return;
+ }
+ if(p.draft)await compareDraft(p.draft);
+ else if(p.path.includes('/products/')||p.path.includes('/assets/product/')){const id=p.path.match(/prod_[A-Za-z0-9]+/)?.[0];if(id)await productView(id)}
+ else if(p.path.includes('categor'))await categoriesView();
+}
+async function inspect(p,seal=false){
+ if(p.actor!==actor||!owner())throw Error('Операция принадлежит другому сотруднику');
+ return (await api(base+'/receipt','POST',{actor,key:p.key,version:p.version,seal})).data;
+}
+const terminal=r=>['success','rolled_back','not_applied','reconciled'].includes(r.result);
 function drawReplay(){
- replay.replaceChildren();
- if(!pendingRequest)return;
+ replay.replaceChildren();if(!pendingRequest||!owner())return;
  replay.append(button('Проверить предыдущую операцию',async()=>{
-   const p=pendingRequest;const result=await sendMutation(p);
-   say(result.replayed?'Операция уже выполнена; результат перечитан.':'Операция выполнена.');
-   if(result.entity&&p.path.includes('/products')&&!p.path.endsWith('/remove'))await productView(result.entity);
-   else if(refreshCurrent)await refreshCurrent();
+   const p=pendingRequest;let r=await inspect(p);
+   if(r.result==='unrecorded'){
+     try{const result=await sendMutation(p);await finishRecovery(p,{result:'success',entity:result.entity});return}catch(e){if(e instanceof ResolvedError){await finishRecovery(p,e.result);return}throw e}
+   }
+   await finishRecovery(p,r);
  },'','retry-operation'));
+ replay.append(button('Закрыть незаписанную операцию',async()=>{
+   if(!confirm('Закрыть только операцию, для которой сервер докажет отсутствие записи?'))return;
+   const p=pendingRequest;await finishRecovery(p,await inspect(p,true));
+ },'','close-operation'));
  replay.append(el('p','Не повторяйте создание с новым ключом, пока результат предыдущей операции неизвестен.','muted'));
 }
+async function finishRecovery(p,r){
+ if(!terminal(r))throw Error('Результат операции требует сверки. Повторная запись заблокирована.');
+ await recoverView(p,r);clearPending();
+ if(r.result==='success')say('Операция уже выполнена; результат перечитан.');
+ else if(r.result==='reconciled')say('Сверка завершена. Итог записи не определён; проверьте текущий каталог.');
+ else say('Запись не выполнена. Каталог перечитан; проверьте ваши изменения.',true);
+}
+class ResolvedError extends Error{constructor(result,cause){super(cause?.message||'Операция завершена без подтверждённого успеха');this.result=result;this.cause=cause}}
 async function sendMutation(p){
- try{
-   const r=await api(p.path,'POST',p.body,token,{'X-Floway-Catalog-Version':p.version,'X-Floway-Request-Key':p.key});
-   pendingRequest=null;drawReplay();return {...r.data,entity:r.data.product?.id||r.data.product_category?.id||r.data.id};
- }catch(e){
-   if(e instanceof HttpError&&e.status===409&&e.data?.code==='request_already_recorded'){
-     if(e.data.result==='success'){pendingRequest=null;drawReplay();return {replayed:true,entity:e.data.entity}}
-     if(e.data.result==='rolled_back'){pendingRequest=null;drawReplay();throw Error('Предыдущая операция отклонена без записи. Обновите карточку.')}
-     drawReplay();throw Error('Результат операции требует сверки. Повторная запись заблокирована.');
-   }
-   if(e instanceof HttpError&&e.status<500){pendingRequest=null;drawReplay()}
-   else drawReplay();
-   throw e;
- }
+ if(p.actor!==actor)throw Error('Операция принадлежит другому сотруднику');
+ let response,problem;
+ try{response=await api(p.path,'POST',p.body,token,{'X-Floway-Catalog-Version':p.version,'X-Floway-Request-Key':p.key})}
+ catch(e){problem=e;if(e instanceof HttpError&&[401,403].includes(e.status))throw e}
+ // Status alone never settles a receipt, including HTTP 4xx after native entry.
+ let r=await inspect(p);
+ for(let i=0;i<20&&response&&!terminal(r);i++){await new Promise(resolve=>setTimeout(resolve,100));r=await inspect(p)}
+ if(r.result==='success')return {...response?.data,replayed:!response,entity:r.entity};
+ if(terminal(r))throw new ResolvedError(r,problem);
+ if(problem)throw problem;
+ throw Error('Результат операции требует сверки. Повторная запись заблокирована.');
 }
 async function mutate(path,body,v=epoch){
- if(!owner())throw Error('Только чтение');
+ if(!owner()||!recoveryKey)throw Error('Только чтение или восстановление недоступно');
  if(pendingRequest)throw Error('Сначала проверьте предыдущую операцию');
- const p={path,body,version:version(v),key:crypto.randomUUID()};
- pendingRequest=p;
- return sendMutation(p);
+ if(conflictDraft)throw Error('Сначала проверьте и примените или отмените изменения');
+ const p={actor,path,body,version:version(v),key:crypto.randomUUID(),draft:draft()};
+ await savePending(p);
+ try{const r=await sendMutation(p);clearPending();return r}
+ catch(e){if(e instanceof ResolvedError){await recoverView(p,e.result);clearPending();if(e.result.result==='reconciled')throw Error('Сверка завершена. Итог записи не определён; проверьте текущий каталог.');throw e.cause||e}throw e}
 }
 async function run(action){
  if(busy)return;busy=true;main.setAttribute('aria-busy','true');say('');
@@ -106,8 +201,8 @@ function challengeView(id){
  f.append(submit('Подтвердить','mfa-submit'));p.append(f);
  formSubmit(f,async()=>{let r;try{r=(await api('/auth/mfa/challenges/'+encodeURIComponent(id)+'/verify','POST',{method:method.value,code:code.value.trim()})).data}finally{code.value=''}
    if(typeof r.token!=='string')throw Error('MFA не подтверждена');token=r.token;
-   role=(await api(base+'/session')).data.role;if(role!=='owner'&&role!=='catalog_reader'){logout();throw Error('Доступ к каталогу запрещён')}
-   await productsView('',0);
+   const session=(await api(base+'/session')).data;role=session.role;if(role!=='owner'&&role!=='catalog_reader'){logout();throw Error('Доступ к каталогу запрещён')}
+   await loadPending(session);await productsView('',0);
  });
  p.append(button('Отмена',async()=>logout()));main.append(p);
 }
@@ -176,7 +271,7 @@ function nativeAmount(n){const value=Number(major(n));if(minor(String(value))!==
 function optionalInt(input,max){const s=input.value.trim();if(!s)return undefined;if(!/^[1-9][0-9]*$/.test(s)||!Number.isSafeInteger(Number(s))||Number(s)>max)throw Error('Недопустимое числовое поле');return Number(s)}
 const productFields='id,title,status,description,metadata,origin_country,collection_id,categories.id,variants.id,variants.title,variants.manage_inventory,*variants.prices,variants.prices.price_rules.value,variants.prices.price_rules.attribute,sales_channels.id';
 async function productView(id){
- resetView('product-detail');header();main.append(el('h1',id?'Карточка товара':'Новый товар'));
+ resetView('product-detail');currentId=id;header();main.append(el('h1',id?'Карточка товара':'Новый товар'));
  refreshCurrent=()=>productView(id);
  const actions=el('div',undefined,'actions');append(actions,button('К списку',async()=>{if(confirmLeave())await productsView(query,page)}),button('Обновить карточку',async()=>{if(confirmLeave())await productView(id)},'','refresh-product'));main.append(actions);
  const p=panel();p.append(el('p','Загрузка карточки…','muted'));main.append(p);
@@ -222,7 +317,7 @@ async function productView(id){
    if(product?.collection_id)f.append(el('p','Коллекция сохранена: '+product.collection_id,'muted full'));
    else f.append(el('p','Выбор коллекций будет доступен в отдельном разделе управления.','muted full'));
    if(!readonly){const a=el('div',undefined,'actions full');a.append(submit('Сохранить '+(id?'карточку':'черновик'),'save-product'));f.append(a)}
-   p.append(f);
+   p.append(f);formBaseline=values();
    f.addEventListener('input',()=>{formDirty=true});f.addEventListener('change',()=>{formDirty=true});
    formSubmit(f,async()=>{
      if(readonly)return;if(galleryDirty||pendingUpload)throw Error('Сначала сохраните или отмените изменения фотографий');
@@ -257,8 +352,7 @@ async function productView(id){
        // retrying a mutation or issuing a new key against an obsolete snapshot.
        if(product.status==='draft')controls.append(button('Опубликовать',async()=>{
          clean();if(!confirm('Опубликовать товар и включить видимость?'))return;
-         try{await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}})}
-         catch(e){if(e instanceof HttpError&&[400,409].includes(e.status)&&!pendingRequest)await productView(id);throw e}
+         await mutate('/admin/products/'+id,{status:'published',metadata:{floway_visible:true}})
          await productView(id);say('Товар опубликован.');
        },'primary','publish-product'));
        else{
@@ -340,7 +434,7 @@ async function categoriesView(){
  }catch(e){p.replaceChildren(el('p','Не удалось загрузить категории.','error'),button('Повторить',categoriesView));throw e}
 }
 async function categoryView(id){
- resetView('category-detail');header();main.append(el('h1',id?'Категория':'Новая категория'));
+ resetView('category-detail');currentId=id;header();main.append(el('h1',id?'Категория':'Новая категория'));
  main.append(button('К категориям',async()=>{if(confirmLeave())await categoriesView()}));
  refreshCurrent=()=>categoryView(id);
  const r=await getCategories();categories=r.rows;epoch=r.version;
@@ -353,7 +447,7 @@ async function categoryView(id){
  const rank=field(f,'category-rank','Порядок',String(current?.rank??0),'number',{min:0,step:1,required:true,disabled:readonly});
  const active=check(f,'category-active','Включена',current?.is_active??false,readonly);
  if(!readonly)f.append(submit('Сохранить категорию','save-category'));
- p.append(f);main.append(p);f.addEventListener('input',()=>formDirty=true);f.addEventListener('change',()=>formDirty=true);
+ p.append(f);main.append(p);formBaseline=values();f.addEventListener('input',()=>formDirty=true);f.addEventListener('change',()=>formDirty=true);
  formSubmit(f,async()=>{
    const order=Number(rank.value);if(!Number.isSafeInteger(order)||order<0)throw Error('Порядок должен быть целым неотрицательным числом');
    const body={name:name.value.trim(),parent_category_id:parent.value||null,rank:order,is_active:active.checked,...(!id?{handle:'floway-'+crypto.randomUUID(),is_internal:false}:{})};

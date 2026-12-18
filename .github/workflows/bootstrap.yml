@@ -192,6 +192,8 @@ jobs:
           npm exec -- medusa user -e staff@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e reader@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa user -e recovery@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e second-owner@example.invalid -p "$FLOWAY_TEST_PASSWORD"
+          npm exec -- medusa user -e settings-matrix@example.invalid -p "$FLOWAY_TEST_PASSWORD"
           npm exec -- medusa exec ./src/scripts/seed-staff-fixture.ts
           for port in 9000 9001; do
             if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then echo 'Unexpected previous Commerce server'; exit 1; fi

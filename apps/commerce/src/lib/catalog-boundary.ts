@@ -19,6 +19,22 @@ async function boundary(db:Database):Promise<Boundary>{
   if(!row)throw new Error('Catalog boundary not migrated');
   return row;
 }
+// Recovery is scoped to the authenticated actor. Lock the same fence as every
+// admitted native/gallery write so absence cannot race a delayed original request.
+export async function recoverCatalogRequest(db:Database,actor:string,key:string,expectedVersion:string,seal:boolean){
+  return db.transaction(async trx=>{
+    const gate=await boundary(trx);
+    const [record]=await rows<{entity:string;result:string}>(trx,"select entity,result from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,key]);
+    if(record)return {result:record.result,entity:record.entity};
+    if(BigInt(gate.version)>BigInt(expectedVersion))return {result:'not_applied'};
+    if(gate.active||gate.version!==expectedVersion||!seal)return {result:'unrecorded'};
+    // Explicit abandonment of an unrecorded request. Advance the monotonic
+    // epoch and reserve the original key; a delayed request cannot now enter.
+    await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,'catalog','rolled_back',?::jsonb)",[randomUUID(),actor,'catalog.request_abandon',JSON.stringify({requestKey:key,requestHash:'abandoned',expectedVersion})]);
+    await trx.raw('update floway_core.catalog_boundary set version=version+1 where id=1');
+    return {result:'rolled_back'};
+  });
+}
 // Persist a pending record before native mutation. If the process crashes or the
 // connection closes prematurely, leave pending and fail closed. Never auto-clear
 // an uncertain native transaction based on elapsed time.
