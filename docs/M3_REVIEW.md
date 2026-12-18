@@ -34,3 +34,27 @@ Strict publication 1523e438: both Commerce jobs 154829523054/154829540590 PASS 3
 
 ## First real browser run: refusal epoch correction
 Exact 69437cd2: Core native/36 unit tests passed; the owner Chromium scenario reached actual upload processing, then gallery-save timed out. A proven pre-workflow publication refusal deliberately increments the epoch; the clean product publication action retained its obsolete snapshot. The correction rereads the clean card after a definite HTTP 400/409 refusal, preserving the refusal message and never retrying the write. Existing unsaved form/gallery guards and uncertain-key retention remain. Browser timeout diagnostics now show only view/notice/busy/save state, not credentials. The original missing-photo refusal, upload and save assertions remain mandatory. Fresh exact CI required.
+
+## Runtime candidate evidence — 2026-12-18
+Exact SHA `1e26854051b6282586768a0cbf312f6077eed3b3`, tree `b7606d325af0e93a82869eb31ecbc53fccbc60e0`, frozen M2 base 5f2494acaabb9a3c3f209ff1fa1acc4b0671366e. Five completed successful workflows, seven successful jobs:
+| Workflow | Run | Jobs |
+|---|---:|---|
+| Push Foundation | [50206335540](https://github.com/hvalmyr/flowayshop/actions/runs/50206335540) | 154839617568 |
+| Push Core | [50206335527](https://github.com/hvalmyr/flowayshop/actions/runs/50206335527) | 154839617517 / 154839617652 |
+| PR Foundation | [50206341485](https://github.com/hvalmyr/flowayshop/actions/runs/50206341485) | 154839637602 |
+| PR Core | [50206341488](https://github.com/hvalmyr/flowayshop/actions/runs/50206341488) | 154839637537 / 154839638131 |
+| Static Tochka | [50206335635](https://github.com/hvalmyr/flowayshop/actions/runs/50206335635) | 154839617646 |
+
+Both Commerce logs explicitly report 36/36 unit tests, A-01 native depth/cycle, strict draft/publication/main photo and marker, protected duplicate/replay/removal, two-worker conditional writes, mandatory epoch/key mismatch, role preview denial, real Chromium owner/reader MFA/category CRUD/actual uploads/order/preview/price edit/publication/duplicate/hide/read retry/keyboard/320–1440 widths; successful and reconciled receipts remain non-replayable across restart. Existing M1 recovery and M2 native/SSR/browser regressions passed. No storefront runtime or dependency/lockfile changes. The first browser candidate failed; the refusal-epoch fix was verified by both fresh complete workflows, not a skipped assertion.
+
+### Downloaded visual evidence (runtime candidate)
+All four ZIP CRC checks passed, 140 PNG decoded, push/PR scenario sets and dimensions equal per milestone. M3 32+32; M2 38+38. Contact sheet inspected for provisional A-01 UI; no owner visual acceptance claimed. Prior M2 comparison at 69437cd2 had all 38 scenarios/dimensions, 26 pixel-identical and visible differences mainly synthetic fixture content.
+| Archive | PNG | SHA-256 |
+|---|---:|---|
+| [M3 push 17186721192](https://github.com/hvalmyr/flowayshop/actions/runs/50206335527/artifacts/17186721192) | 32 | 846f8222c31b1056bc28d05a5af35728cd51c7834fde0907898a069892cbde56 |
+| [M3 PR 17187775211](https://github.com/hvalmyr/flowayshop/actions/runs/50206341488/artifacts/17187775211) | 32 | ed221aeda446ad78be29894b3277998d6ed72a835961433ca7e96cf0ffd57dfb |
+| [M2 push 17187690360](https://github.com/hvalmyr/flowayshop/actions/runs/50206335527/artifacts/17187690360) | 38 | a53259fb1f0faf3990066aafc56b0b74e74fd591ac76e0309bc5636154a703e7 |
+| [M2 PR 17187780195](https://github.com/hvalmyr/flowayshop/actions/runs/50206341488/artifacts/17187780195) | 38 | 7586488236828052834f91f84a6d68d98cd853832dbe0d26fd43f49964d367e7 |
+
+### Independent HIGH-review handoff (not author's acceptance)
+Review stacked PR #4 against exact frozen M2 base and the runtime SHA/tree above; verify documentation-head diff is docs-only and independently query its exact CI. Do not trust this log alone. Inspect every changed route/method and real owner/reader/settings-manager, MFA/recovery/direct-bypass denials; validate draft/publication and legacy fixture isolation, precise RUB and metadata/variant integrity, category depth/cycles/rank/removal/visibility, private asset owner/readiness/derivative and ordering, duplicate ownership, epoch/receipt concurrency/uncertain workflow/restart and offline recovery. Inspect same-origin CSP, memory-only tokens, role-limited UI, no unsafe HTML, validation/keyboard/responsive states and explicit retry semantics, plus visual ZIPs and preserved M1/M2 assertions. Report findings with CRITICAL/HIGH/MEDIUM/LOW, path/line, reproduction, and ACCEPT or REJECT; no merge approval. Check documented limitations: owner visual approval remains open; collection picker unsupported pending collection administration, existing collection retained; complex legacy prices read-only; password recovery transport fixture/local only, no production deployment. Review must explicitly decide whether any limitation blocks technical acceptance. M3 A-01 remains PARTIAL until independent review and owner visual gate. 11/26 P0 implemented, 6/26 accepted. A-02/A-04/M4 not started. New documentation-only commit has its own exact CI gate; PR metadata will record it once verified.
