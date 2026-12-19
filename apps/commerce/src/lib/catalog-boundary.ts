@@ -2,22 +2,58 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import type {Database} from './floway-db';
 import {rows} from './floway-db';
+import {receiptIdentity,REQUEST_HASH_SCHEME,type CatalogRequest} from './catalog-request';
 export type NativeMutation={id:string;guarded:boolean};
+type RequestRecord={entity:string;result:string;hash:string;action:string;scheme:string|null};
+export async function previousCatalogRequest(db:Database,actor:string,request:CatalogRequest){
+  const [record]=await rows<RequestRecord>(db,"select entity,result,action,change->>'requestHash' as hash,change->>'requestHashVersion' as scheme from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+  if(!record)return null;
+  const problem=receiptIdentity(record.scheme,record.hash,request);
+  if(problem)return {code:problem};
+  if(record.action==='catalog.request_abandon')return {code:'request_key_conflict'};
+  // A replay never executes a workflow, even after offline reconciliation.
+  return {code:'request_already_recorded',result:record.result,entity:record.entity};
+}
+export function requestAudit(request?:CatalogRequest){return request?{requestKey:request.key,requestHash:request.hash,requestHashVersion:REQUEST_HASH_SCHEME}:{};}
 type Boundary={version:string;active:string|null};
 async function boundary(db:Database):Promise<Boundary>{
   const [row]=await rows<Boundary>(db,'select version::text,active from floway_core.catalog_boundary where id=1 for update');
   if(!row)throw new Error('Catalog boundary not migrated');
   return row;
 }
+// Recovery is scoped to the authenticated actor. Lock the same fence as every
+// admitted native/gallery write so absence cannot race a delayed original request.
+export async function recoverCatalogRequest(db:Database,actor:string,request:CatalogRequest,expectedVersion:string,seal:boolean){
+  return db.transaction(async trx=>{
+    const gate=await boundary(trx);
+    const [record]=await rows<RequestRecord>(trx,"select entity,result,action,change->>'requestHash' as hash,change->>'requestHashVersion' as scheme from floway_core.audit where actor=? and change->>'requestKey'=?",[actor,request.key]);
+    if(record){
+      const problem=receiptIdentity(record.scheme,record.hash,request);
+      if(problem)return {code:problem};
+      return record.action==='catalog.request_abandon'?{result:'rolled_back',abandoned:true}:{result:record.result,entity:record.entity};
+    }
+    if(BigInt(gate.version)>BigInt(expectedVersion))return {result:'not_applied'};
+    if(gate.active||gate.version!==expectedVersion||!seal)return {result:'unrecorded'};
+    // Explicit abandonment of an unrecorded request. Advance the monotonic
+    // epoch and reserve the original key; a delayed request cannot now enter.
+    await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,'catalog','rolled_back',?::jsonb)",[randomUUID(),actor,'catalog.request_abandon',JSON.stringify({...requestAudit(request),expectedVersion})]);
+    await trx.raw('update floway_core.catalog_boundary set version=version+1 where id=1');
+    return {result:'rolled_back',abandoned:true};
+  });
+}
 // Persist a pending record before native mutation. If the process crashes or the
 // connection closes prematurely, leave pending and fail closed. Never auto-clear
 // an uncertain native transaction based on elapsed time.
-export async function beginNativeMutation(db:Database,actor:string,action:string,entity:string,keys:string[],guarded:boolean):Promise<NativeMutation|null>{
+export async function beginNativeMutation(db:Database,actor:string,action:string,entity:string,keys:string[],guarded:boolean,expectedVersion?:string,request?:CatalogRequest):Promise<NativeMutation|null>{
   return db.transaction(async trx=>{
-    if(guarded&&(await boundary(trx)).active)return null;
+    if(guarded){
+      const current=await boundary(trx);
+      if(current.active||(expectedVersion!==undefined&&current.version!==expectedVersion))return null;
+      if(request&&await previousCatalogRequest(trx,actor,request))return null;
+    }
     const id=randomUUID();
     await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,?,'pending',?::jsonb)",
-      [id,actor,action,entity,JSON.stringify({fields:keys})]);
+      [id,actor,action,entity,JSON.stringify({fields:keys,...requestAudit(request)})]);
     if(guarded)await trx.raw('update floway_core.catalog_boundary set active=? where id=1',[id]);
     return {id,guarded};
   });
@@ -70,9 +106,11 @@ export async function catalogReadCurrent(db:Database,version:string):Promise<boo
 }
 // Gallery writes are atomic in our own schema, so no durable pending marker is needed.
 // Native writes and reads observe the same version/active row.
-export async function galleryMutation<T>(db:Database,work:(trx:Database)=>Promise<T>):Promise<T>{
+export async function galleryMutation<T>(db:Database,work:(trx:Database)=>Promise<T>,expectedVersion?:string):Promise<T>{
   return db.transaction(async trx=>{
-    if((await boundary(trx)).active)throw new Error('Catalog mutation pending');
+    const current=await boundary(trx);
+    if(current.active)throw new Error('Catalog mutation pending');
+    if(expectedVersion!==undefined&&current.version!==expectedVersion)throw new Error('Catalog version conflict');
     const result=await work(trx);
     await trx.raw('update floway_core.catalog_boundary set version=version+1 where id=1');
     return result;

@@ -1,7 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Database} from './floway-db';
 import {rows} from './floway-db';
-import {galleryMutation} from './catalog-boundary';
+import {galleryMutation,previousCatalogRequest,requestAudit} from './catalog-boundary';
+import type {CatalogRequest} from './catalog-request';
 import type {AssetStore} from './asset-store';
 import {InvalidImage,sanitizeRaster,MAX_IMAGE_BYTES} from './image-codec';
 import {enqueueJob,claimJob,finishJob} from './core-jobs';
@@ -55,9 +56,11 @@ export async function orderedAssets(db:Database,productId:string):Promise<string
     where pa.product_id=? and a.state='ready' order by pa.rank`,[productId]);
   return result.map(r=>r.asset_id);
 }
-export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string){
+export async function replaceAssets(db:Database,productId:string,ids:string[],actor:string,expectedVersion?:string,request?:CatalogRequest,beforeReplace?:()=>Promise<void>){
   if(ids.length>50||new Set(ids).size!==ids.length||ids.some(x=>!assetId(x)))throw new Error('Invalid gallery');
   await galleryMutation(db,async trx=>{
+    if(request&&await previousCatalogRequest(trx,actor,request))throw new Error('Request already recorded');
+    if(beforeReplace)await beforeReplace();
     for(const id of ids){
       const [asset]=await rows<Asset>(trx,"select * from floway_core.asset where id=? and owner=? and state='ready'",[id,actor]);
       if(!asset)throw new Error('Asset unavailable');
@@ -65,8 +68,8 @@ export async function replaceAssets(db:Database,productId:string,ids:string[],ac
     await trx.raw('delete from floway_core.product_asset where product_id=?',[productId]);
     for(let i=0;i<ids.length;i++)await trx.raw('insert into floway_core.product_asset(product_id,asset_id,rank) values(?,?,?)',[productId,ids[i],i]);
     await trx.raw("insert into floway_core.audit(id,actor,action,entity,result,change) values(?,?,?,?,'success',?::jsonb)",
-      [randomUUID(),actor,'gallery.replace',productId,JSON.stringify({count:ids.length})]);
-  });
+      [randomUUID(),actor,'gallery.replace',productId,JSON.stringify({count:ids.length,...requestAudit(request)})]);
+  },expectedVersion);
 }
 export async function findPublicAsset(db:Database,id:string,visibleIds:readonly string[]):Promise<Asset|null>{
   if(!assetId(id)||!visibleIds.length)return null;
