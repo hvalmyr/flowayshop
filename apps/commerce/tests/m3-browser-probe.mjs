@@ -37,7 +37,7 @@ try{
  const tabs=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json(),tab=tabs.find(x=>x.type==='page');assert.ok(tab);
  ws=new WebSocket(tab.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
- const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,rejectNextDialog=false,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null,collideKey=false,collision=null,invalidRead=false,holdWrite=null,observeAuth=null,observedBearer=null,observedStatus=null;
+ const pending=new Map(),errors=[];let seq=0,intercept=false,dialogs=0,rejectNextDialog=false,lossPath=null,loseReceipt=false,invalidReceipt=false,captured=null,dropBefore=null,forceDuplicate=false,uncertain=null,collideKey=false,collision=null,invalidRead=false,holdWrite=null,observeAuth=null,observedBearer=null,observedStatus=null,holdAuthRequest=false,heldAuthRequest=null;
  function send(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method))},25000);const done=(fn,value)=>{clearTimeout(timeout);pending.delete(id);fn(value)};pending.set(id,{resolve:v=>done(resolve,v),reject:e=>done(reject,e)});try{ws.send(JSON.stringify({id,method,params}))}catch(e){done(reject,e)}})}
  ws.addEventListener('close',()=>{for(const p of pending.values())p.reject(Error('CDP connection closed'))});
  ws.addEventListener('message',e=>{
@@ -51,6 +51,7 @@ try{
      const req=m.params.request,receipt=req.url===origin+'/floway/staff/catalog/receipt';
      const fail=intercept&&req.url.startsWith(origin+'/admin/products?');
      let action;
+     if(holdAuthRequest&&req.url===origin+'/floway/staff-auth/request'&&m.params.responseStatusCode===undefined){heldAuthRequest=id;return}
      if(observeAuth&&req.url.startsWith(origin+observeAuth)){
        // Observe the actual browser request/response without replacing headers,
        // fulfilling responses, or injecting tokens. Never print the credential.
@@ -115,6 +116,49 @@ try{
 
  async function noOverflow(){assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),true);assert.equal(await evaluate('document.documentElement.lang'),'ru')}
  async function allWidths(prefix,scrollSelector){for(const width of [320,390,768,1440]){await viewport(width);await evaluate(scrollSelector?'document.querySelector('+JSON.stringify(scrollSelector)+').scrollIntoView({block:"start"})':'window.scrollTo(0,0)');await noOverflow();await screenshot(prefix+'-'+width)}}
+ async function authWidths(prefix,selector){
+   for(const width of [320,390,768,1440]){
+     await viewport(width);await noOverflow();
+     assert.equal(await evaluate('(()=>{const n=document.querySelector('+JSON.stringify(selector)+'),r=n?.getBoundingClientRect();return !!r&&r.width>=44&&r.height>=44&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1})()'),true,'Login control fits at '+width);
+     await screenshot(prefix+'-'+width);
+   }
+ }
+ async function fixtureLink(email){
+   const before=new Set(await readdir(process.env.FLOWAY_TEST_MAIL_DIR));
+   const response=await fetch(origin+'/floway/staff-auth/request',{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({email})});assert.equal(response.status,202);
+   return freshStaffMail(email,before);
+ }
+ async function productPickerGeometry(prefix){
+   // Validate every label Range and checkbox including offscreen scroll rows,
+   // because root noOverflow cannot detect flex/grid text overlap.
+   const inspect='('+function(){
+     const picker=document.querySelector('.category-picker'),labels=[...picker.querySelectorAll('label.check')],issues=[];
+     const bounds=picker.getBoundingClientRect();
+     if(!labels.length)return ['Empty category picker'];
+     for(const label of labels){
+       const r=label.getBoundingClientRect(),input=label.querySelector('input').getBoundingClientRect(),span=label.querySelector('span'),range=document.createRange();range.selectNodeContents(span);
+       if(r.height<44||input.left<r.left-1||input.right>r.right+1||input.top<r.top-1||input.bottom>r.bottom+1||r.left<bounds.left-1||r.right>bounds.right+1)issues.push('Checkbox geometry '+label.textContent);
+       for(const rr of range.getClientRects())if(rr.left<input.right-1||rr.right>r.right+1||rr.top<r.top-1||rr.bottom>r.bottom+1)issues.push('Label outside its row '+label.textContent);
+       for(const other of labels){if(other===label)continue;const o=other.getBoundingClientRect();if(Math.min(r.right,o.right)-Math.max(r.left,o.left)>1&&Math.min(r.bottom,o.bottom)-Math.max(r.top,o.top)>1)issues.push('Overlapping label rows')}
+     }
+     return issues;
+   }.toString()+')()';
+   for(const width of [320,390,768,1440]){
+     await viewport(width);await evaluate('document.querySelector(".category-picker").scrollIntoView({block:"center"})');await noOverflow();assert.deepEqual(await evaluate(inspect),[],'Category picker '+width);
+     const previous=await evaluate('document.querySelector(".category-picker .check span").textContent');
+     try{
+       await evaluate('document.querySelector(".category-picker .check span").textContent='+JSON.stringify('Длинная иерархия категорий / Интерьерные композиции '.repeat(5)));
+       assert.deepEqual(await evaluate(inspect),[],'Long valid label '+width);
+     }finally{await evaluate('document.querySelector(".category-picker .check span").textContent='+JSON.stringify(previous))}
+     await evaluate('document.querySelector(".category-picker").scrollTop=0');await screenshot(prefix+'-'+width);
+   }
+ }
+ async function galleryWords(){
+   for(const width of [320,390,768,1440]){
+     await viewport(width);await noOverflow();
+     assert.equal(await evaluate('(()=>{const nodes=[...document.querySelectorAll("#photo-list .photo .actions button")].filter(b=>["Основная","Убрать"].includes(b.textContent));return nodes.length>0&&nodes.every(b=>{const r=b.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(b);const rr=[...range.getClientRects()];return r.height>=44&&rr.length===1&&rr[0].left>=r.left&&rr[0].right<=r.right})})()'),true,'Whole gallery labels at '+width);
+   }
+ }
  async function sectionState(section){
    const state=await evaluate('(()=>({route:document.querySelector("#route-label").textContent,current:[...document.querySelectorAll("#nav [aria-current=page]")].map(n=>n.id),products:document.querySelector("#nav-products").getAttribute("aria-current"),categories:document.querySelector("#nav-categories").getAttribute("aria-current"),color:getComputedStyle(document.querySelector("#nav-'+section+'")).backgroundColor}))()');
    assert.deepEqual(state,{route:'Администрирование / '+(section==='categories'?'Категории':'Товары'),current:['nav-'+section],products:section==='products'?'page':'false',categories:section==='categories'?'page':'false',color:'rgb(226, 198, 214)'});
@@ -418,6 +462,35 @@ try{
    assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',['After reconciliation '+title])).rows[0].n,1);
    passMessage='PASS Chromium reconciled receipt, no replay, subsequent valid mutation';
  }else{
+ // Exact new login states at all mandatory viewports, real HTTP expiry, and
+ // a same-document incoming link while request is genuinely paused in Chromium.
+ await authWidths('login','#login-submit');
+ const staleMail=await fixtureLink('auth-evidence@example.invalid');
+ await db.query("update floway_core.staff_magic_link set expires_at=now()-interval '1 second' where digest=$1",[createHash('sha256').update(staleMail.token).digest('hex')]);
+ await fill('#email','unknown-'+randomUUID()+'@example.invalid');await click('#login-submit');await notice('Если для этого адреса есть доступ');await authWidths('login-sent','#login-submit');
+ holdAuthRequest=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/floway/staff-auth/request'}]});
+ await click('#login-submit');await waitFor('document.querySelector("#main[aria-busy=true]")!==null');
+ for(let i=0;i<100&&!heldAuthRequest;i++)await sleep(20);assert.ok(heldAuthRequest);
+ await authWidths('login-resend-loading','#login-submit');
+ await evaluate('location.hash='+JSON.stringify('#staff-link='+staleMail.token));await waitFor('location.hash===""');
+ assert.equal(await evaluate('!!document.querySelector("#email")&&!document.querySelector("#magic-confirm")'),true,'Pending request keeps current login view');
+ holdAuthRequest=false;await send('Fetch.continueRequest',{requestId:heldAuthRequest});heldAuthRequest=null;await waitIdle();await send('Fetch.disable');
+ await waitFor('!!document.querySelector("#magic-confirm")');await authWidths('login-confirm','#magic-confirm');
+ assert.equal(await evaluate('location.hash'),'');await click('#magic-confirm');await notice('Ссылка недействительна или истекла');await authWidths('login-expired','#login-submit');
+ await evaluate('location.hash="#staff-link=invalid"');await waitFor('location.hash===""');await notice('Ссылка недействительна');await authWidths('login-error','#login-submit');
+ console.log('PASS real Chromium Magic Link login, neutral resend, paused request hash cleanup, confirmation, expired HTTP link and invalid hash across four widths');
+ // Explicit reauthentication of an already authenticated reader rotates the
+ // previous real session rather than silently consuming or dropping the link.
+ await signIn('auth-evidence@example.invalid');
+ const priorSession=(await db.query("select s.digest from floway_core.staff_session s join floway_core.staff_role r on r.actor_id=s.actor_id where s.email=$1 and s.revoked_at is null and s.expires_at>now() order by s.expires_at desc limit 1",['auth-evidence@example.invalid'])).rows[0];assert.ok(priorSession);
+ const switchMail=await fixtureLink('auth-evidence@example.invalid'),switchDigest=createHash('sha256').update(switchMail.token).digest('hex');
+ await evaluate('location.hash='+JSON.stringify('#staff-link='+switchMail.token));await waitFor('location.hash===""&&!!document.querySelector("#magic-switch")');
+ assert.equal((await db.query('select consumed_at from floway_core.staff_magic_link where digest=$1',[switchDigest])).rows[0].consumed_at,null);
+ await click('#magic-switch');await waitIdle();await waitFor('document.querySelector("h1")?.textContent==="Товары"');
+ assert.ok((await db.query('select consumed_at from floway_core.staff_magic_link where digest=$1',[switchDigest])).rows[0].consumed_at);
+ assert.ok((await db.query('select revoked_at from floway_core.staff_session where digest=$1',[priorSession.digest])).rows[0].revoked_at);
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await waitIdle();
+ console.log('PASS active staff Magic Link explicit reauthentication and rotation in real Chromium');
  await signIn('staff@example.invalid');await allWidths('products');
  // Final Swiss Winter design: actual table, palette, grid, and mobile menu.
  assert.deepEqual(await evaluate('[...document.querySelectorAll(".list th")].map(n=>n.textContent)'),['Фотография','Название','Категория','Цена','Видимость','Действия']);
@@ -538,7 +611,14 @@ try{
  console.log('PASS Swiss Winter all seven names, exact 550/551 breakpoint, 44px controls and open menu, editable rank, persisted expanded child and arbitrary 300-character name geometry at targeted widths');
  // Draft creation and exact price input.
  await click('#nav-products');await waitIdle();await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();
- await fill('#product-title',title);await fill('#product-price','3999,999');await fill('#product-channel',channel);await click('#save-product');await notice('не более двух знаков');
+ await fill('#product-title',title);
+ const activeMail=await fixtureLink('auth-evidence@example.invalid'),activeHash=createHash('sha256').update(activeMail.token).digest('hex');
+ await evaluate('location.hash='+JSON.stringify('#staff-link='+activeMail.token));await waitFor('location.hash===""&&!!document.querySelector("#magic-switch")');
+ assert.equal(await evaluate('document.querySelector("#product-title").value'),title);assert.equal((await db.query('select consumed_at from floway_core.staff_magic_link where digest=$1',[activeHash])).rows[0].consumed_at,null);
+ await allWidths('magic-active-editor','#magic-incoming');rejectNextDialog=true;await click('#magic-switch');await waitIdle();assert.equal(await evaluate('document.querySelector("#product-title").value'),title);
+ await click('#magic-dismiss');await waitIdle();assert.equal(await evaluate('document.querySelector("#product-title").value'),title);assert.equal((await db.query('select consumed_at from floway_core.staff_magic_link where digest=$1',[activeHash])).rows[0].consumed_at,null);
+ console.log('PASS authenticated editor hash cleanup, explicit confirmation cancellation and preservation of dirty draft without auto-consume');
+ await fill('#product-price','3999,999');await fill('#product-channel',channel);await click('#save-product');await notice('не более двух знаков');
  await fill('#product-price','3999,99');await fill('#product-old-price','4500');await fill('#product-description','Синтетическое описание');await fill('#product-composition','Ель, хлопок');await fill('#product-unit','шт.');await fill('#product-country','RU');await fill('#product-length','45');await fill('#product-count','5');await tick('#cat-'+categoryId);
  await otherWrite('/admin/product-categories/'+categoryId,{rank:4});await click('#save-product');await conflict('product-create');assert.equal(await evaluate('document.querySelector("#product-title").value'),title);
  await startLoss('/admin/products');await click('#save-product');const productLoss=await lost();const productEntity=await receiptState(productLoss,'success');
@@ -551,7 +631,7 @@ try{
  await signIn('second-owner@example.invalid');assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal(await countProduct(),1);
  await click('#account button');await waitFor('!!document.querySelector("#email")');const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');
  await signIn('staff@example.invalid');await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
- await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');
+ await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');await productPickerGeometry('product-picker-draft');
  assert.equal(await evaluate('document.querySelector(".editor-card").getBoundingClientRect().right<=document.querySelector("#gallery-panel").getBoundingClientRect().left'),true,'Desktop gallery to the right');
  await viewport(390);
  assert.equal(await evaluate('(()=>{const sections=document.querySelectorAll(".form-section"),gallery=document.querySelector("#gallery-panel").getBoundingClientRect();return sections[0].getBoundingClientRect().bottom<=gallery.top&&gallery.bottom<=sections[1].getBoundingClientRect().top})()'),true,'Mobile gallery directly after primary fields');
@@ -592,14 +672,14 @@ try{
  const galleryState=async()=>(await db.query('select asset_id::text as id from floway_core.product_asset where product_id=$1 order by rank',[source])).rows.map(x=>x.id);
  assert.deepEqual(await galleryState(),galleryLoss.body.ids);await send('Fetch.disable');await click('#retry-operation');await notice('Операция уже выполнена');assert.deepEqual(await galleryState(),galleryLoss.body.ids);await replayNative(galleryLoss,'success');assert.deepEqual(await galleryState(),galleryLoss.body.ids);
  await waitFor('document.querySelectorAll("#photo-list img").length===2 && [...document.querySelectorAll("#photo-list img")].every(i=>i.naturalWidth>0)');
- await allWidths('gallery','#gallery-panel');
+ await allWidths('gallery','#gallery-panel');await galleryWords();
  await click('#publish-product');await notice('Товар опубликован');const published=await store(source,200);assert.equal(Number(published.product.variants[0].calculated_price.calculated_amount),3999.99);
  // Definitive pre-workflow validation advances epoch but must keep dirty data.
  await fill('#product-description','');await click('#save-product');await notice('Publication requires');await waitFor('!!document.querySelector("#conflict-panel")');await screenshot('pre-workflow-refusal-1440');
  assert.equal((await native('/admin/products/'+source)).product.description,'Синтетическое описание');
  await reloadAsOwner();await resumeDraft();await screenshot('rolled-back-draft-reload-1440');await click('#apply-conflict');assert.equal(await evaluate('document.querySelector("#product-description").value'),'');await fill('#product-description','Синтетическое описание');await click('#save-product');await notice('Карточка сохранена');
  await fill('#product-price','4200,50');await otherWrite('/admin/products/'+source,{description:'Независимая правка '+title});await click('#save-product');await conflict('product-edit');assert.equal(await evaluate('document.querySelector("#product-description").value'),'Независимая правка '+title);await click('#save-product');await notice('Карточка сохранена');assert.equal((await native('/admin/products/'+source)).product.description,'Независимая правка '+title);assert.equal(Number((await store(source,200)).product.variants[0].calculated_price.calculated_amount),4200.5);
- await allWidths('product-published');
+ await allWidths('product-published');await productPickerGeometry('product-picker-published');console.log('PASS category picker Range containment, long labels and whole gallery buttons at 320/390/768/1440');
  await search(title);
  const sourceSwitch='[data-visibility-product="'+source+'"]';
  await waitFor('!!document.querySelector('+JSON.stringify(sourceSwitch)+')');

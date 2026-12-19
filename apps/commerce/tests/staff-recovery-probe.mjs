@@ -3,7 +3,8 @@ import {readdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import pg from 'pg';
-import {requestStaffMail} from './staff-magic-helper.mjs';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {freshStaffMail,requestStaffMail} from './staff-magic-helper.mjs';
 assert.equal(process.env.CI,'true');assert.equal(process.env.PAYMENT_MODE,'disabled');
 const a='http://127.0.0.1:9000',b='http://127.0.0.1:9001',email='recovery@example.invalid',origin=a;
 async function request(base,path,{method='GET',body,token,expected=[200],originHeader=origin}={}){
@@ -69,5 +70,65 @@ await request(b,'/floway/staff/catalog/categories/pcat_forbidden/remove',{method
  for(let i=0;i<6;i++)await request(i%2?a:b,'/floway/staff-auth/request',{method:'POST',body:{email:rateEmail},expected:[202]});
  const [bucket]=(await db.query('select count from floway_core.rate_bucket where bucket=$1',[hash('staff-link:'+rateEmail)])).rows;
  assert.equal(bucket.count,6);
+ // Use a dedicated migrated CI identity for the remaining proof, never the
+ // owner or customer fixture. Save/restore rate buckets and native metadata.
+ const evidence=JSON.parse(await readFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'legacy-staff-fixture.json'),'utf8'));
+ assert.equal(evidence.email,'auth-evidence@example.invalid');
+ for(const base of [a,b])await request(base,'/admin/products',{token:evidence.legacy,expected:[401,403]});
+ const keys=['staff-link:global','staff-exchange:global','staff-link:'+evidence.email,'staff-link:'+email].map(hash);
+ const savedBuckets=(await db.query('select * from floway_core.rate_bucket where bucket=any($1::text[])',[keys])).rows;
+ const limit=async(key,count)=>db.query('insert into floway_core.rate_bucket(bucket,window_start,count) values($1,now(),$2) on conflict(bucket) do update set window_start=excluded.window_start,count=excluded.count',[hash(key),count]);
+ const clearLimits=()=>db.query('delete from floway_core.rate_bucket where bucket=any($1::text[])',[keys]);
+ const issue=(base,email)=>request(base,'/floway/staff-auth/request',{method:'POST',body:{email},expected:[202]});
+ const countLinks=async address=>Number((await db.query('select count(*)::int as n from floway_core.staff_magic_link where email=$1',[address])).rows[0].n);
+ const neutral={message:'If eligible, an email will be sent'};
+ try{
+   await clearLimits();
+   // With actual native USER reads blocked, every request must still finish,
+   // irrespective of eligibility. Unlike a noisy latency threshold, this proves
+   // the response never awaits identity lookup or token issuance.
+   const lockedBefore=new Set(await readdir(process.env.FLOWAY_TEST_MAIL_DIR));
+   const unseen='unknown-'+randomUUID()+'@example.invalid',inactiveBefore=await countLinks(email),knownBefore=await countLinks(evidence.email);
+   await db.query('update floway_core.staff_role set active=false where actor_id=$1',[link.actor_id]);
+   try{
+     await db.query('begin');
+     try{
+       await db.query('lock table "user" in access exclusive mode');
+       const replies=await Promise.all([issue(a,evidence.email),issue(b,unseen),issue(a,email)]);
+       for(const reply of replies)assert.deepEqual(reply.data,neutral);
+       assert.equal(await countLinks(evidence.email),knownBefore);
+       await db.query('commit');
+     }catch(e){await db.query('rollback');throw e}
+     const issued=await freshStaffMail(evidence.email,lockedBefore);
+     await sleep(600);assert.equal(await countLinks(evidence.email),knownBefore+1);assert.equal(await countLinks(email),inactiveBefore);assert.equal(await countLinks(unseen),0);
+     const proof=(await db.query('select digest,consumed_at from floway_core.staff_magic_link where digest=$1',[hash(issued.token)])).rows[0];assert.ok(proof&&!proof.consumed_at);
+     const session=(await request(a,'/floway/staff-auth/consume',{method:'POST',body:{token:issued.token}})).data.token;
+     for(const base of [a,b])await request(base,'/admin/products',{token:session});
+     // Current identity changes invalidate a previously issued valid bearer.
+     const metadata=(await db.query('select app_metadata from auth_identity where id=$1',[evidence.identity])).rows[0].app_metadata;
+     try{
+       await db.query('update auth_identity set app_metadata=$2 where id=$1',[evidence.identity,JSON.stringify({...metadata,user_id:link.actor_id})]);
+       for(const base of [a,b])await request(base,'/admin/products',{token:session,expected:[401,403]});
+     }finally{await db.query('update auth_identity set app_metadata=$2 where id=$1',[evidence.identity,JSON.stringify(metadata)])}
+     for(const base of [a,b])await request(base,'/admin/products',{token:session});
+     await db.query("update floway_core.staff_session set expires_at=now()-interval '1 second' where digest=$1",[hash(session)]);
+     for(const base of [a,b])await request(base,'/admin/products',{token:session,expected:[401]});
+   }finally{await db.query('update floway_core.staff_role set active=true where actor_id=$1',[link.actor_id])}
+   await limit('staff-link:'+evidence.email,4);
+   const accepted=await requestStaffMail(request,a,evidence.email),afterAccepted=await countLinks(evidence.email);
+   assert.deepEqual((await issue(b,evidence.email)).data,neutral);await sleep(600);assert.equal(await countLinks(evidence.email),afterAccepted,'eligible sixth request cannot issue another link');
+   await limit('staff-link:'+evidence.email,0+1);await limit('staff-link:global',120);
+   assert.deepEqual((await issue(b,evidence.email)).data,neutral);await sleep(600);assert.equal(await countLinks(evidence.email),afterAccepted,'global mail limit prevents eligible link issuance');
+   await limit('staff-exchange:global',239);
+   await request(a,'/floway/staff-auth/consume',{method:'POST',body:{token:'x'.repeat(43)},expected:[401]});
+   await request(b,'/floway/staff-auth/consume',{method:'POST',body:{token:accepted.token},expected:[429]});
+   assert.equal((await db.query('select consumed_at from floway_core.staff_magic_link where digest=$1',[hash(accepted.token)])).rows[0].consumed_at,null);
+   await db.query('delete from floway_core.rate_bucket where bucket=$1',[hash('staff-exchange:global')]);
+   const admitted=(await request(a,'/floway/staff-auth/consume',{method:'POST',body:{token:accepted.token}})).data.token;
+   await request(b,'/admin/products',{token:admitted});await request(a,'/floway/staff-auth/logout',{method:'POST',token:admitted,body:{}});
+   console.log('PASS staff pre-response eligibility lock negative control; known/unknown/ineligible neutral responses, actual distributed eligible/global/exchange limit effects, existing v6 staff legacy bearer denial, identity change and session expiry');
+ }finally{
+   await clearLimits();for(const bucket of savedBuckets)await db.query('insert into floway_core.rate_bucket(bucket,window_start,count) values($1,$2,$3)',[bucket.bucket,bucket.window_start,bucket.count]);
+ }
  console.log('PASS staff Magic Link expiry, atomic replay, revocation, rotation, role and native auth denial, neutral request, origin and distributed rate limiting');
 }finally{await db.end();}

@@ -139,3 +139,17 @@ test('staff login is email-only, fragment is removed before explicit exchange',(
   assert.match(ADMIN_JS,/magic-confirm/);
   assert.doesNotMatch(ADMIN_JS,/\/auth\/mfa|\/auth\/user\/emailpass|current-password/);
 });
+
+
+test('hash cleanup always precedes deferred confirmation, including busy and authenticated states',async()=>{
+ const {createContext,runInContext}=await import('node:vm');
+ const raw='a'.repeat(43),location={hash:'',pathname:'/floway/catalog-admin',search:''},events=[];
+ const ctx=createContext({document:{getElementById:()=>({})},location,history:{replaceState(){events.push('clean');location.hash=''}}});
+ runInContext(ADMIN_JS,ctx);const run=s=>runInContext(s,ctx);
+ run('globalThis.seen=[];presentPendingMagic=()=>{seen.push({busy,role,clean:location.hash==="",pending:!!pendingMagic.raw})}');
+ for(const [busy,role] of [[false,''],[true,''],[false,'owner'],[true,'owner']]){
+   location.hash='#staff-link='+raw;run('busy='+busy+';role='+JSON.stringify(role));assert.equal(run('handleMagicFragment()'),true);assert.equal(location.hash,'');
+ }
+ assert.deepEqual(events,['clean','clean','clean','clean']);assert.deepEqual(JSON.parse(run('JSON.stringify(seen)')),[{busy:false,role:'',clean:true,pending:true},{busy:true,role:'',clean:true,pending:true},{busy:false,role:'owner',clean:true,pending:true},{busy:true,role:'owner',clean:true,pending:true}]);
+ assert.ok(ADMIN_JS.includes("window.addEventListener('hashchange',handleMagicFragment)"));
+});

@@ -1,12 +1,15 @@
 import {createHmac,randomBytes,randomUUID} from 'node:crypto';
-import {writeFile} from 'node:fs/promises';
+import {writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import type {IAuthModuleService,IUserModuleService,MedusaContainer} from '@medusajs/framework/types';
 import {Modules} from '@medusajs/framework/utils';
 import {digest,fixtureMailEnabled,parseEmail,tokenDigest,rateLimit} from './customer-auth';
 import {flowayDb,rows} from './floway-db';
+import type {Database} from './floway-db';
+import {boundedStaffDispatch} from './staff-link-dispatch';
 import type {StaffRole} from './staff-policy';
 import {deliverStaffSmtp,staffSmtpConfig,smtpMailbox} from './staff-smtp';
+import type {StaffSmtpConfig} from './staff-smtp';
 
 export const staffProvider='floway-staff-magic';
 type StaffIdentity={actor_id:string;email:string;auth_identity_id:string};
@@ -14,17 +17,17 @@ type StaffIdentity={actor_id:string;email:string;auth_identity_id:string};
 // Use Medusa's existing user/identity association; never create or adopt a
 // native user via an email link. The old password provider is provisioning
 // metadata only: its HTTP authentication routes are closed.
-async function identity(scope:MedusaContainer,email:string):Promise<StaffIdentity|null>{
-  const users=scope.resolve<IUserModuleService>(Modules.USER);
+type IdentityServices={users:IUserModuleService;auth:IAuthModuleService;db:Database};
+function identityServices(scope:MedusaContainer):IdentityServices{return {users:scope.resolve<IUserModuleService>(Modules.USER),auth:scope.resolve<IAuthModuleService>(Modules.AUTH),db:flowayDb(scope)}}
+async function identity({users,auth,db}:IdentityServices,email:string):Promise<StaffIdentity|null>{
   const candidates=await users.listUsers({email},{take:2});
   if(candidates.length!==1||parseEmail(candidates[0].email)!==email)return null;
   const actor_id=candidates[0].id;
-  const [role]=await rows<{role:StaffRole}>(flowayDb(scope),'select role from floway_core.staff_role where actor_id=? and active=true',[actor_id]);
+  const [role]=await rows<{role:StaffRole}>(db,'select role from floway_core.staff_role where actor_id=? and active=true',[actor_id]);
   if(!role)return null;
-  const service=scope.resolve<IAuthModuleService>(Modules.AUTH);
-  const providers=await service.listProviderIdentities({provider:'emailpass',entity_id:email},{take:2});
+  const providers=await auth.listProviderIdentities({provider:'emailpass',entity_id:email},{take:2});
   if(providers.length!==1||!providers[0].auth_identity_id)return null;
-  const native=await service.retrieveAuthIdentity(providers[0].auth_identity_id);
+  const native=await auth.retrieveAuthIdentity(providers[0].auth_identity_id);
   if(native.app_metadata?.user_id!==actor_id)return null;
   return {actor_id,email,auth_identity_id:native.id};
 }
@@ -47,46 +50,46 @@ export function staffBearer(header:unknown):string|null{
   const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
   return match?.[1]??null;
 }
-// Bound asynchronous delivery without holding a request-scoped container
-// after response completion. Only the already resolved shared DB is captured.
-let smtpInFlight=0;
+// The public response does not await any eligibility lookup, token insert or
+// transport. Resolve shared services while the request scope is still alive.
+// Rate admission is identical for every syntactically valid address. Bounded
+// best-effort dispatch applies to all, not just known recipients; no queue status
+// is exposed. A lost/overloaded preview request can be retried after rate limits.
+const dispatch=boundedStaffDispatch(4,120,()=>console.warn('FLOWAY_STAFF_LINK_DISPATCH_FAILED'));
 export async function issueStaffLink(scope:MedusaContainer,email:string,origin:string){
   const smtp=staffSmtpConfig(process.env),fixture=fixtureMailEnabled()&&process.env.FLOWAY_STAFF_SMTP_ENABLED!=='1';
   if(!smtp&&!fixture)throw Error('No approved staff mail transport');
-  if(smtp&&(!smtpMailbox(email)||smtpInFlight>=4))return;
-  if(smtp)smtpInFlight++;
-  let detached=false;
+  const services=identityServices(scope),{db}=services;
+  if(!await rateLimit(db,'staff-link:global',120)||!await rateLimit(db,'staff-link:'+email,5))return;
+  const fixtureDir=fixture?process.env.FLOWAY_TEST_MAIL_DIR!:null;
+  dispatch(()=>prepareAndDeliver(services,email,origin,smtp,fixtureDir));
+}
+async function prepareAndDeliver(services:IdentityServices,email:string,origin:string,smtp:StaffSmtpConfig|null,fixtureDir:string|null){
+  if(smtp&&!smtpMailbox(email))return;
+  const {db}=services,who=await identity(services,email);if(!who)return;
+  const token=randomBytes(32).toString('base64url'),hash=digest(token);
+  await db.raw("insert into floway_core.staff_magic_link(digest,actor_id,email,expires_at) values(?,?,?,now()+interval '10 minutes')",[hash,who.actor_id,email]);
+  const link=(smtp?.origin??origin)+'/floway/catalog-admin#staff-link='+token;
   try{
-    const db=flowayDb(scope);
-    if(!await rateLimit(db,'staff-link:global',120)||!await rateLimit(db,'staff-link:'+email,5))return;
-    const who=await identity(scope,email);if(!who)return;
-    const token=randomBytes(32).toString('base64url'),hash=digest(token);
-    await db.raw("insert into floway_core.staff_magic_link(digest,actor_id,email,expires_at) values(?,?,?,now()+interval '10 minutes')",[hash,who.actor_id,email]);
-    const link=(smtp?.origin??origin)+'/floway/catalog-admin#staff-link='+token;
-    if(smtp){
-      detached=true;
-      // SMTP latency/failure cannot distinguish eligible from unknown addresses
-      // via public HTTP. Never log PII, raw links, credentials or curl output.
-      void deliverStaffSmtp(smtp,email,link).catch(async()=>{
-        await db.raw('delete from floway_core.staff_magic_link where digest=?',[hash]);
-        console.warn('FLOWAY_STAFF_SMTP_DELIVERY_FAILED');
-      }).catch(()=>console.warn('FLOWAY_STAFF_SMTP_CLEANUP_FAILED')).finally(()=>{smtpInFlight--;});
-      return;
-    }
-    try{
-      await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR!,'staff-link-'+hash+'.json'),JSON.stringify({staffEmail:email,token,link}),{mode:0o600,flag:'wx'});
-    }catch{
-      await db.raw('delete from floway_core.staff_magic_link where digest=?',[hash]);
-      throw Error('Staff mail delivery failed');
-    }
-  }finally{if(smtp&&!detached)smtpInFlight--;}
+    if(smtp)await deliverStaffSmtp(smtp,email,link);
+    else if(fixtureDir){
+      // Publish a complete CI fixture atomically; readers never see partial JSON.
+      const target=join(fixtureDir,'staff-link-'+hash+'.json'),temp=join(fixtureDir,'.staff-link-'+hash+'.tmp');
+      try{await writeFile(temp,JSON.stringify({staffEmail:email,token,link}),{mode:0o600,flag:'wx'});await rename(temp,target)}
+      finally{await rm(temp,{force:true})}
+    }else throw Error('No approved staff mail transport');
+  }catch{
+    try{await db.raw('delete from floway_core.staff_magic_link where digest=?',[hash])}
+    catch{console.warn('FLOWAY_STAFF_SMTP_CLEANUP_FAILED')}
+    throw Error('Staff mail delivery failed');
+  }
 }
 export async function consumeStaffLink(scope:MedusaContainer,raw:unknown,previous:string|null):Promise<string|null>{
   const hash=tokenDigest(raw);if(!hash)return null;
   const db=flowayDb(scope);
   const [pending]=await rows<{actor_id:string;email:string}>(db,'select actor_id,email from floway_core.staff_magic_link where digest=? and consumed_at is null and expires_at>now()',[hash]);
   if(!pending)return null;
-  const who=await identity(scope,pending.email);
+  const who=await identity(identityServices(scope),pending.email);
   if(!who||who.actor_id!==pending.actor_id)return null;
   return db.transaction(async trx=>{
     // Concurrent exchanges have exactly one winner, even across workers.
@@ -106,7 +109,7 @@ export async function currentStaff(scope:MedusaContainer,token:string,actor:stri
     join floway_core.staff_role r on r.actor_id=s.actor_id
     where s.digest=? and s.actor_id=? and s.auth_identity_id=? and s.revoked_at is null and s.expires_at>now() and r.active`,[digest(token),actor,authIdentity]);
   if(!record)return null;
-  const who=await identity(scope,record.email);
+  const who=await identity(identityServices(scope),record.email);
   return who?.actor_id===actor&&who.auth_identity_id===authIdentity?record.role:null;
 }
 export async function revokeStaffSession(scope:MedusaContainer,token:string){

@@ -2,6 +2,7 @@ export const ADMIN_JS = String.raw`
 'use strict';
 const main=document.getElementById('main'),nav=document.getElementById('nav'),account=document.getElementById('account'),notice=document.getElementById('notice'),replay=document.getElementById('replay');
 const base='/floway/staff/catalog';
+let pendingMagic=null;
 let listMode='table',gallerySelected=0,categoryFilter='';
 const collapsedCategories=new Set();
 let token='',role='',actor='',recoveryKey=null,busy=false,view='login',query='',page=0,edit=null,photoIds=[],savedPhotoIds=[],photoURLs=[],pendingUpload=null,pendingRequest=null,recoveredDraft=null,appliedDraft=false,keyConflict=false,draftWrites=Promise.resolve(),draftWriteError=null,draftWriteCount=0,stateWriteCount=0,formDirty=false,galleryDirty=false,epoch=null,categories=[],refreshCurrent=null,formBaseline={},conflictDraft=null,currentId=null;
@@ -43,7 +44,7 @@ function header(){
  function deferred(label){const b=el('button',label);b.type='button';b.disabled=true;b.title='Раздел пока недоступен';return b}
  append(nav,deferred('Заказы'),products,cats,deferred('Покупатели'),deferred('Оформление'),deferred('Настройки'));
 }
-function logout(){token='';role='';actor='';listMode='table';categoryFilter='';collapsedCategories.clear();recoveryKey=null;pendingRequest=null;recoveredDraft=null;keyConflict=false;draftWriteError=null;replay.replaceChildren();resetView('login');header();loginView()}
+function logout(){const incoming=document.getElementById('magic-incoming');incoming.replaceChildren();incoming.hidden=true;token='';role='';actor='';listMode='table';categoryFilter='';collapsedCategories.clear();recoveryKey=null;pendingRequest=null;recoveredDraft=null;keyConflict=false;draftWriteError=null;replay.replaceChildren();resetView('login');header();loginView()}
 class HttpError extends Error{constructor(status,data){super(data?.message||('HTTP '+status));this.status=status;this.data=data}}
 async function api(path,method='GET',body,auth=token,headers={}){
  const r=await fetch(path,{method,headers:{...(auth?{Authorization:'Bearer '+auth}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(25000)});
@@ -265,7 +266,7 @@ async function run(action){
    else if(e instanceof HttpError&&e.status===409)say('Конфликт или операция отклонена. '+(e.data?.message||e.data?.code||'Обновите данные.'),true);
    else if(e instanceof HttpError&&e.status===503)say('Каталог временно недоступен. Повторите чтение.',true);
    else say(e instanceof HttpError&&e.status>=500?'Сервер временно недоступен. Не повторяйте запись с новым ключом.':(e?.message||'Ошибка операции'),true);
- }finally{busy=false;main.inert=false;main.removeAttribute('aria-busy');disabled.forEach(b=>{if(b.isConnected)b.disabled=false})}
+ }finally{busy=false;main.inert=false;main.removeAttribute('aria-busy');disabled.forEach(b=>{if(b.isConnected)b.disabled=false});presentPendingMagic()}
 }
 function loginView(){
  resetView('login');header();const p=panel('Вход сотрудника','narrow');p.append(el('p','Введите рабочий email, чтобы получить одноразовую ссылку для входа.','muted'));
@@ -278,21 +279,36 @@ function loginView(){
  });
  main.append(p);
 }
+async function exchangeMagic(raw,previous,active){
+ let result;try{result=(await api('/floway/staff-auth/consume','POST',{token:raw},previous)).data}
+ catch(e){if(e instanceof HttpError&&e.status===401){if(!active)loginView();say('Ссылка недействительна или истекла. Запросите новую.',true);return false}throw e}
+ if(typeof result.token!=='string')throw Error('Вход не подтверждён');
+ // The old editor/session survive cancellation and failed exchange. Only after
+ // a successful explicit exchange replace the authenticated actor and view.
+ token=result.token;role='';actor='';recoveryKey=null;
+ try{
+   const session=(await api(base+'/session')).data;role=session.role;
+   if(role!=='owner'&&role!=='catalog_reader')throw Error('Доступ к каталогу запрещён');
+   await loadPending(session);await productsView('',0);return true;
+ }catch(e){try{await api('/floway/staff-auth/logout','POST',{})}finally{logout()}throw e}
+}
 function confirmLink(raw){
- const previous=token;role='';actor='';recoveryKey=null;token='';
  resetView('confirm-link');header();const p=panel('Подтвердите вход','narrow');
  p.append(el('p','Нажмите кнопку, чтобы войти в панель сотрудника. Ссылка одноразовая.','muted'));
- p.append(button('Войти',async()=>{
-   let result;try{result=(await api('/floway/staff-auth/consume','POST',{token:raw},previous)).data}
-   catch(e){if(e instanceof HttpError&&e.status===401){raw='';loginView();say('Ссылка недействительна или истекла. Запросите новую.',true);return}throw e}
-   raw='';if(typeof result.token!=='string')throw Error('Вход не подтверждён');token=result.token;
-   try{
-     const session=(await api(base+'/session')).data;role=session.role;
-     if(role!=='owner'&&role!=='catalog_reader')throw Error('Доступ к каталогу запрещён');
-     await loadPending(session);await productsView('',0);
-   }catch(e){try{await api('/floway/staff-auth/logout','POST',{})}finally{logout()}throw e}
- },'primary','magic-confirm'));
+ p.append(button('Войти',async()=>{await exchangeMagic(raw,'',false);raw=''},'primary','magic-confirm'));
  p.append(button('Отмена',async()=>{raw='';loginView()}));main.append(p);
+}
+function presentPendingMagic(){
+ if(busy||!pendingMagic)return;
+ const incoming=pendingMagic;pendingMagic=null;
+ const host=document.getElementById('magic-incoming');host.replaceChildren();host.hidden=true;
+ if(!role){if(incoming.raw)confirmLink(incoming.raw);else{loginView();say('Ссылка недействительна. Запросите новую.',true)}return}
+ if(!incoming.raw){say('Ссылка недействительна. Запросите новую.',true);return}
+ // Do not navigate or consume while the editor is active. The new link is
+ // held only in this closure; dismissing it leaves the editor and session intact.
+ const row=el('div',undefined,'actions');host.hidden=false;host.append(el('p','Получена новая ссылка для входа. Продолжить работу или войти заново?'));
+ const dismiss=()=>{incoming.raw='';host.replaceChildren();host.hidden=true};
+ row.append(button('Войти заново',async()=>{if(!confirmLeave())return;await exchangeMagic(incoming.raw,token,true);dismiss()},'primary','magic-switch'),button('Продолжить работу',async()=>dismiss(),'','magic-dismiss'));host.append(row);
 }
 async function getCategories(){
  let rows=[],v=null,count=null;
@@ -457,13 +473,13 @@ async function productView(id){
    const country=field(f,'product-country','Страна (код ISO, например RU)',product?.origin_country||'','text',{maxLength:2,disabled:readonly});
    const length=field(f,'product-length','Длина стебля, см',d.stemLengthCm??'','text',{inputMode:'numeric',disabled:readonly});
    const count=field(f,'product-count','Стеблей в пачке',d.stemCount??'','text',{inputMode:'numeric',disabled:readonly});
-   const fs=el('fieldset',undefined,'full category-picker');fs.append(el('legend','Категории'));
+   const fs=el('fieldset',undefined,'full');fs.append(el('legend','Категории'));const picker=el('div',undefined,'category-picker');fs.append(picker);
    const currentIds=new Set((product?.categories||[]).map(x=>x.id)),checks=[];
    for(const cat of sortedCats(categories)){
-     const n=check(fs,'cat-'+cat.id,catLabel(cat,categories)+(effective(cat,categories)?'':' · скрыта'),currentIds.has(cat.id),readonly);
+     const n=check(picker,'cat-'+cat.id,catLabel(cat,categories)+(effective(cat,categories)?'':' · скрыта'),currentIds.has(cat.id),readonly);
      checks.push([cat.id,n]);
    }
-   if(!categories.length)fs.append(el('p','Нет категорий. Создайте категорию.','muted'));f.append(fs);
+   if(!categories.length)picker.append(el('p','Нет категорий. Создайте категорию.','muted'));f.append(fs);
    let channel=null;
    if(!id){channel=field(f,'product-channel','Канал продаж','','select',{required:true,disabled:readonly,className:'full'});opt(channel,'','Выберите канал');for(const c of channels)opt(channel,c.id,c.name,channels.length===1)}
    if(product?.collection_id)f.append(el('p','Коллекция сохранена: '+product.collection_id,'muted full'));
@@ -693,12 +709,11 @@ function handleMagicFragment(){
  if(!location.hash.startsWith('#staff-link='))return false;
  const raw=location.hash.slice('#staff-link='.length);
  history.replaceState(null,'',location.pathname+location.search);
- if(/^[A-Za-z0-9_-]{43}$/.test(raw))confirmLink(raw);
- else {loginView();say('Ссылка недействительна. Запросите новую.',true)}
- return true;
+ pendingMagic={raw:/^[A-Za-z0-9_-]{43}$/.test(raw)?raw:null};
+ presentPendingMagic();return true;
 }
 if(typeof window!=='undefined'){
- initMenu();window.addEventListener('hashchange',()=>{if(!busy&&!role)handleMagicFragment()});
+ initMenu();window.addEventListener('hashchange',handleMagicFragment);
  if(!handleMagicFragment())loginView();
 }
 `;

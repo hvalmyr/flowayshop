@@ -147,3 +147,7 @@ Independent [REJECT 6418978037](https://github.com/hvalmyr/flowayshop/pull/4#pul
 
 ## Owner-approved A-01/F-05 auth delta (2026-12-19)
 F-05 historical accepted baseline unchanged; changed M3 staff auth contract requires targeted re-review. A-01 PARTIAL; no new task IDs, no accepted-progress increment. A-02/A-04 and M4 gated.
+
+
+## A-01 targeted remediation — 2026-12-19
+Independent [REJECT 6421129388](https://github.com/hvalmyr/flowayshop/pull/4#pullrequestreview-6421129388). A-01 remains PARTIAL; remediation exclusively six findings. New exact CI and independent evidence required, no inherited acceptance. Production SMTP real delivery deferred by owner, both owner visual gates OPEN. 11/26 implemented, 6/26 accepted; all IDs and statuses preserved.

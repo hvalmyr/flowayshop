@@ -68,3 +68,16 @@ test('SMTP rejects a non-private password file before accessing the network',asy
    await assert.rejects(deliverStaffSmtp(config,'owner@example.invalid',config.origin+'/floway/catalog-admin#staff-link='+'a'.repeat(43)),/private/);
  }finally{await rm(dir,{recursive:true,force:true})}
 });
+
+
+test('all staff mail dispatches defer eligibility and bound admission without a public result',async()=>{
+ const {boundedStaffDispatch}=await import('../src/lib/staff-link-dispatch.ts');
+ const turn=()=>new Promise(resolve=>setImmediate(resolve));
+ let release,active=0,max=0,started=[],errors=0;
+ const hold=new Promise(resolve=>{release=resolve});
+ const dispatch=boundedStaffDispatch(2,3,()=>errors++);
+ for(const name of ['known','unknown','inactive','overflow'])assert.equal(dispatch(async()=>{started.push(name);active++;max=Math.max(max,active);await hold;active--;if(name==='unknown')throw Error('fixture')}),undefined);
+ assert.deepEqual(started,[],'no eligibility work in request turn');await turn();
+ assert.deepEqual(started,['known','unknown']);assert.equal(max,2);
+ release();await turn();await turn();assert.deepEqual(started,['known','unknown','inactive']);assert.equal(errors,1);assert.equal(max,2);
+});
