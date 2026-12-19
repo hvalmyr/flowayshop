@@ -73,8 +73,24 @@ await request(b,'/floway/staff/catalog/categories/pcat_forbidden/remove',{method
  // Use a dedicated migrated CI identity for the remaining proof, never the
  // owner or customer fixture. Save/restore rate buckets and native metadata.
  const evidence=JSON.parse(await readFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'legacy-staff-fixture.json'),'utf8'));
+ // core-probe intentionally leaves a failed native write pending until offline
+ // reconciliation. Authentication and the native catalog's separate fail-closed
+ // fence must both remain effective; a valid reader must not bypass that fence.
+ const pendingState=async()=> (await db.query("select b.active::text as id,b.version::text,a.result from floway_core.catalog_boundary b join floway_core.audit a on a.id=b.active where b.id=1")).rows[0];
+ const pendingBefore=await pendingState();assert.ok(pendingBefore?.id);assert.equal(pendingBefore.result,'failed_or_unknown');
+ const validReader=async(base,token)=>{
+   const session=await request(base,'/floway/staff/catalog/session',{token});
+   assert.deepEqual(session.data,{actor:evidence.actor,role:'catalog_reader'});
+   const blocked=await request(base,'/admin/products',{token,expected:[503]});
+   assert.equal(blocked.data?.message,'Catalog temporarily unavailable');
+ };
+ const deniedReader=async(base,token,expected)=>{
+   await request(base,'/floway/staff/catalog/session',{token,expected});
+   await request(base,'/admin/products',{token,expected});
+ };
+
  assert.equal(evidence.email,'auth-evidence@example.invalid');
- for(const base of [a,b])await request(base,'/admin/products',{token:evidence.legacy,expected:[401,403]});
+ for(const base of [a,b])await deniedReader(base,evidence.legacy,[401,403]);
  const keys=['staff-link:global','staff-exchange:global','staff-link:'+evidence.email,'staff-link:'+email].map(hash);
  const savedBuckets=(await db.query('select * from floway_core.rate_bucket where bucket=any($1::text[])',[keys])).rows;
  const limit=async(key,count)=>db.query('insert into floway_core.rate_bucket(bucket,window_start,count) values($1,now(),$2) on conflict(bucket) do update set window_start=excluded.window_start,count=excluded.count',[hash(key),count]);
@@ -103,16 +119,16 @@ await request(b,'/floway/staff/catalog/categories/pcat_forbidden/remove',{method
      await sleep(600);assert.equal(await countLinks(evidence.email),knownBefore+1);assert.equal(await countLinks(email),inactiveBefore);assert.equal(await countLinks(unseen),0);
      const proof=(await db.query('select digest,consumed_at from floway_core.staff_magic_link where digest=$1',[hash(issued.token)])).rows[0];assert.ok(proof&&!proof.consumed_at);
      const session=(await request(a,'/floway/staff-auth/consume',{method:'POST',body:{token:issued.token}})).data.token;
-     for(const base of [a,b])await request(base,'/admin/products',{token:session});
+     for(const base of [a,b])await validReader(base,session);
      // Current identity changes invalidate a previously issued valid bearer.
      const metadata=(await db.query('select app_metadata from auth_identity where id=$1',[evidence.identity])).rows[0].app_metadata;
      try{
        await db.query('update auth_identity set app_metadata=$2 where id=$1',[evidence.identity,JSON.stringify({...metadata,user_id:link.actor_id})]);
-       for(const base of [a,b])await request(base,'/admin/products',{token:session,expected:[401,403]});
+       for(const base of [a,b])await deniedReader(base,session,[401,403]);
      }finally{await db.query('update auth_identity set app_metadata=$2 where id=$1',[evidence.identity,JSON.stringify(metadata)])}
-     for(const base of [a,b])await request(base,'/admin/products',{token:session});
+     for(const base of [a,b])await validReader(base,session);
      await db.query("update floway_core.staff_session set expires_at=now()-interval '1 second' where digest=$1",[hash(session)]);
-     for(const base of [a,b])await request(base,'/admin/products',{token:session,expected:[401]});
+     for(const base of [a,b])await deniedReader(base,session,[401]);
    }finally{await db.query('update floway_core.staff_role set active=true where actor_id=$1',[link.actor_id])}
    await limit('staff-link:'+evidence.email,4);
    const accepted=await requestStaffMail(request,a,evidence.email),afterAccepted=await countLinks(evidence.email);
@@ -125,7 +141,9 @@ await request(b,'/floway/staff/catalog/categories/pcat_forbidden/remove',{method
    assert.equal((await db.query('select consumed_at from floway_core.staff_magic_link where digest=$1',[hash(accepted.token)])).rows[0].consumed_at,null);
    await db.query('delete from floway_core.rate_bucket where bucket=$1',[hash('staff-exchange:global')]);
    const admitted=(await request(a,'/floway/staff-auth/consume',{method:'POST',body:{token:accepted.token}})).data.token;
-   await request(b,'/admin/products',{token:admitted});await request(a,'/floway/staff-auth/logout',{method:'POST',token:admitted,body:{}});
+   await validReader(a,admitted);await validReader(b,admitted);await request(a,'/floway/staff-auth/logout',{method:'POST',token:admitted,body:{}});
+   for(const base of [a,b])await deniedReader(base,admitted,[401]);
+   assert.deepEqual(await pendingState(),pendingBefore,'staff auth probes must not mutate or clear the pending catalog fence');
    console.log('PASS staff pre-response eligibility lock negative control; known/unknown/ineligible neutral responses, actual distributed eligible/global/exchange limit effects, existing v6 staff legacy bearer denial, identity change and session expiry');
  }finally{
    await clearLimits();for(const bucket of savedBuckets)await db.query('insert into floway_core.rate_bucket(bucket,window_start,count) values($1,$2,$3)',[bucket.bucket,bucket.window_start,bucket.count]);
