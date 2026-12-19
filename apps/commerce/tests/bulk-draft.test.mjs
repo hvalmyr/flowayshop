@@ -37,3 +37,18 @@ test('bulk draft is narrowly authorized; apply is explicit; no wildcard grant',(
   for(const [method,path] of [['DELETE','/floway/staff/catalog/bulk'],['GET','/floway/staff/catalog/bulk/upload'],['GET','/floway/staff/catalog/bulk/apply'],['POST','/floway/staff/catalog/bulk/anything']])assert.equal(permitted(role,method,path),false);
  }
 });
+
+test('existing product target is unique and gallery union/replacement is exact',()=>{
+ const old=randomUUID(),photo=randomUUID(),target={id:'prod_ABC',stamp:'a'.repeat(64),originalPhotos:[old],mode:'append',gallery:[photo,old]};
+ const g={...group([photo]),target},draft={stage:2,photos:[photo],groups:[g]};
+ assert.deepEqual(parseBulkDraft(draft),draft);
+ assert.equal(parseBulkDraft({...draft,groups:[{...g,target:{...target,gallery:[photo]}}]}),null);
+ assert.equal(parseBulkDraft({...draft,groups:[{...g,target:{...target,gallery:[photo,randomUUID()]}}]}),null);
+ assert.deepEqual(parseBulkDraft({...draft,groups:[{...g,target:{...target,mode:'replace',gallery:[photo]}}]}).groups[0].target.gallery,[photo]);
+ const keep={...group([]),target:{...target,mode:'keep',gallery:[old]}};
+ assert.ok(parseBulkDraft({stage:2,photos:[],groups:[keep]}));
+ assert.equal(parseBulkDraft({stage:2,photos:[],groups:[keep,{...keep,id:randomUUID()}]}),null);
+ assert.equal(permitted('owner','GET','/floway/staff/catalog/bulk/products/prod_ABC'),true);
+ assert.equal(permitted('catalog_reader','GET','/floway/staff/catalog/bulk/products/prod_ABC'),false);
+ assert.equal(permitted('owner','POST','/floway/staff/catalog/bulk/products/prod_ABC'),false);
+});

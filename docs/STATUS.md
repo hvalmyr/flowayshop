@@ -1,5 +1,8 @@
 # Status
 
+## A-02 increment — existing-product edits (2026-12-19)
+Added simple existing-product snapshot and conflict check, field apply, gallery keep/append/replace and main/order, retaining A-01 asset ownership requirements for gallery changes. Native create DTO category_ids corrected after prior exact CI typecheck failure. Local 19/19 targeted tests PASS; exact CI and browser artifacts pending. Existing imported complex products are explicitly refused. Full 50-photo actual workflow, restart, interrupted apply/reconciliation evidence and final independent review still outstanding; A-02 remains unaccepted. No merge.
+
 ## A-02 increment — explicit new-product apply (2026-12-19)
 Added owner-only group apply using catalog fence and durable request receipt, native product creation, ordered ready gallery and optional publication, atomic success removal from session. Added real HTTP two-worker concurrent apply, replay and role refusal assertions; local targeted 18/18 PASS. Exact CI not yet verified. Existing-product bulk edits and gallery append/replace, complete 50-photo and recovery visual evidence remain outstanding. Not a final HIGH-review candidate; no merge.
 

@@ -12,6 +12,8 @@ import {beginNativeMutation,finishNativeMutation,catalogReadVersion,previousCata
 import {catalogRequest} from './catalog-request';
 import {MANAGED} from './catalog-publication';
 import {prepareBulkFields} from './bulk-apply';
+import {bulkTarget} from './bulk-target';
+import {rubToMinor} from './rub';
 type Stored={revision:string;draft:BulkDraft};
 const actor=(req:MedusaRequest)=>(req as AuthenticatedMedusaRequest).auth_context.actor_id;
 const record=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -22,7 +24,7 @@ async function lockDraft(db:Database,owner:string):Promise<Stored>{
   return stored;
 }
 async function applying(db:Database,owner:string):Promise<boolean>{
-  const active=await rows<{id:string}>(db,"select a.id from floway_core.catalog_boundary b join floway_core.audit a on a.id=b.active where b.id=1 and a.actor=? and a.action='products.bulk_create'",[owner]);
+  const active=await rows<{id:string}>(db,"select a.id from floway_core.catalog_boundary b join floway_core.audit a on a.id=b.active where b.id=1 and a.actor=? and a.action in ('products.bulk_create','products.bulk_update')",[owner]);
   return active.length>0;
 }
 async function save(db:Database,owner:string,draft:BulkDraft):Promise<Stored>{
@@ -79,7 +81,7 @@ export async function uploadBulkPhoto(req:MedusaRequest,res:MedusaResponse){
 // competing draft edits and native writes; the receipt survives process loss.
 export async function applyBulkGroup(req:MedusaRequest,res:MedusaResponse){
   const b=record(req.body),owner=actor(req),db=flowayDb(req.scope);
-  if(!req.is('application/json')||!b||Object.keys(b).length!==3||!validBulkRevision(b.revision)||typeof b.groupId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(b.groupId)||typeof b.channel!=='string'||!/^sc_[A-Za-z0-9]+$/.test(b.channel)){
+  if(!req.is('application/json')||!b||Object.keys(b).length!==3||!validBulkRevision(b.revision)||typeof b.groupId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(b.groupId)||typeof b.channel!=='string'||(b.channel!==''&&!/^sc_[A-Za-z0-9]+$/.test(b.channel))){
     res.status(400).json({message:'Invalid bulk apply'});return;
   }
   const groupId=b.groupId,channel=b.channel,query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
@@ -89,45 +91,64 @@ export async function applyBulkGroup(req:MedusaRequest,res:MedusaResponse){
     if(current.revision!==b.revision||current.draft.stage!==2)return {error:'Bulk draft version or stage conflict',status:409} as const;
     const group=current.draft.groups.find(g=>g.id===groupId);
     if(!group)return {error:'Unknown bulk group',status:400} as const;
-    let fields;try{fields=prepareBulkFields(group.fields);}catch{return {error:'Invalid fields; check title, price, category, composition and unit',status:400} as const;}
     const epoch=await catalogReadVersion(trx);
     if(epoch===null)return {error:'Catalog mutation pending',status:409} as const;
-    const channels=await query.graph({entity:'sales_channel',fields:['id','is_disabled'],filters:{id:channel}});
-    if(channels.data.length!==1||channels.data[0]?.is_disabled===true)return {error:'Sales channel unavailable',status:400} as const;
+    const target=group.target?await bulkTarget(req,trx,group.target.id):null;
+    if(group.target&&(!target||target.target.stamp!==group.target.stamp||target.target.originalPhotos.join(',')!==group.target.originalPhotos.join(',')))return {error:'Existing product changed; select it again',status:409} as const;
+    let fields;try{fields=prepareBulkFields(group.fields);}catch{return {error:'Invalid fields; check title, price, category, composition and unit',status:400} as const;}
+    const gallery=group.target?.gallery??group.photos;
+    const galleryChanged=!target||gallery.join(',')!==target.target.originalPhotos.join(',');
+    const finalStatus: 'draft'|'published'=fields.visible?'published':target?.status??'draft';
+    const details=fields.details?{...target?.details,...fields.details}:null;
+    if(finalStatus==='published'&&(!fields.description||!fields.category||!details||fields.amount===null||!gallery.length||(details.oldPriceMinor!==undefined&&details.oldPriceMinor<=rubToMinor(String(fields.amount)))))return {error:'Published product requires complete valid fields and ready gallery',status:400} as const;
+    // Do not discard existing optional detailed attributes through a partial edit.
+    if(target?.details&&!details)return {error:'Cannot clear existing product details',status:400} as const;
+    if(!target){
+      if(!channel)return {error:'Sales channel required',status:400} as const;
+      const channels=await query.graph({entity:'sales_channel',fields:['id','is_disabled'],filters:{id:channel}});
+      if(channels.data.length!==1||channels.data[0]?.is_disabled===true)return {error:'Sales channel unavailable',status:400} as const;
+    }
     if(fields.category){
       const categories=await query.graph({entity:'product_category',fields:['id'],filters:{id:fields.category}});
       if(categories.data.length!==1)return {error:'Category unavailable',status:400} as const;
     }
-    for(const id of group.photos){
+    for(const id of galleryChanged?gallery:group.photos){
       const assets=await rows<{id:string}>(trx,"select id from floway_core.asset where id=? and owner=? and state='ready'",[id,owner]);
       if(assets.length!==1)return {error:'Photo unavailable',status:400} as const;
     }
     const receipt=catalogRequest(groupId,'/floway/staff/catalog/bulk/apply',epoch,{revision:b.revision,group,channel});
     if(await previousCatalogRequest(trx,owner,receipt))return {error:'Group already recorded; reload or reconcile',status:409} as const;
-    const pending=await beginNativeMutation(trx,owner,'products.bulk_create',groupId,['bulk_group'],true,epoch,receipt);
+    const pending=await beginNativeMutation(trx,owner,target?'products.bulk_update':'products.bulk_create',target?.target.id??groupId,['bulk_group'],true,epoch,receipt);
     if(!pending)return {error:'Catalog changed or mutation pending',status:409} as const;
-    return {current,group,fields,pending} as const;
+    return {current,group,fields,pending,target,gallery,galleryChanged,finalStatus,details} as const;
   });
   if('error' in prepared){res.status(prepared.status!).json({message:prepared.error});return;}
-  const {current,group,fields,pending}=prepared;
+  const {current,group,fields,pending,target,gallery,galleryChanged,finalStatus,details}=prepared;
   let productId:string|null=null;
   try{
-    const metadata={ [MANAGED]:true,floway_visible:false,...(fields.details?{floway_details:fields.details}:{}) };
+    const metadata={ ...target?.metadata,[MANAGED]:true,floway_visible:false,...(details?{floway_details:details}:{}) };
+    if(target){productId=target.target.id;}else{
     const {result}=await createProductsWorkflow(req.scope).run({input:{products:[{
       title:fields.title,description:fields.description,status:'draft',handle:'floway-'+randomUUID(),metadata,
-      categories:fields.category?[{id:fields.category}]:[],sales_channels:[{id:channel}],
+      category_ids:fields.category?[fields.category]:[],sales_channels:[{id:channel}],
       options:[{title:'Default',values:['Default']}],
       variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:fields.amount===null?[]:[{currency_code:'rub',amount:fields.amount}]}]
     }]}});
     productId=result[0]?.id??null;if(!productId)throw Error('Product identity unavailable');
-    await db.transaction(async trx=>{
+    }
+    if(galleryChanged)await db.transaction(async trx=>{
       const [gate]=await rows<{active:string}>(trx,'select active from floway_core.catalog_boundary where id=1 for update');
       if(gate?.active!==pending.id)throw Error('Catalog boundary mismatch');
-      for(const [rank,id] of group.photos.entries())await trx.raw('insert into floway_core.product_asset(product_id,asset_id,rank) values(?,?,?)',[productId,id,rank]);
+      if(target)await trx.raw('delete from floway_core.product_asset where product_id=?',[productId]);
+      for(const [rank,id] of gallery.entries())await trx.raw('insert into floway_core.product_asset(product_id,asset_id,rank) values(?,?,?)',[productId,id,rank]);
       // Record the created native ID before the optional publish step, for offline reconciliation.
       await trx.raw("update floway_core.audit set entity=? where id=? and result='pending'",[productId,pending.id]);
     });
-    if(fields.visible)await updateProductsWorkflow(req.scope).run({input:{products:[{id:productId,status:'published',metadata:{...metadata,floway_visible:true}}]}});
+    if(target){
+      const changedPrice=(fields.amount===null?'':String(fields.amount))!==(target.fields.price===''?'':String(Number(target.fields.price)));
+      const variants=changedPrice?[{id:target.variantId,prices:fields.amount===null?[]:[{...(target.priceId?{id:target.priceId}:{}),currency_code:'rub',amount:fields.amount}]}]:undefined;
+      await updateProductsWorkflow(req.scope).run({input:{products:[{id:productId!,title:fields.title,description:fields.description,status:finalStatus,metadata:{...metadata,floway_visible:fields.visible},category_ids:fields.category?[fields.category]:[],...(variants?{variants}:{})}]}});
+    }else if(fields.visible)await updateProductsWorkflow(req.scope).run({input:{products:[{id:productId!,status:'published',metadata:{...metadata,floway_visible:true}}]}});
     const resultDraft=await db.transaction(async trx=>{
       const locked=await lockDraft(trx,owner);
       if(locked.revision!==current.revision)throw Error('Bulk draft changed during apply');

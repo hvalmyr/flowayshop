@@ -756,8 +756,30 @@ const nativeBulk=(await request(a,'/admin/products/'+created.productId,{token:st
 assert.equal(nativeBulk.title,'Bulk CI');assert.equal(nativeBulk.status,'published');
 assert.deepEqual((await request(b,'/floway/staff/assets/product/'+created.productId,{token:staff})).data.ids,group.photos);
 await request(a,bulkPath+'/apply',{method:'POST',token:staff,body:applyPayload,expected:[409]});
+// Existing product fields without a gallery change, server snapshot conflict,
+ // and a confirmed gallery replacement using a registered staged photo.
+const targetPath=bulkPath+'/products/'+created.productId;
+await request(a,targetPath,{token:reader,expected:[403]});
+const target=(await request(a,targetPath,{token:staff})).data;
+assert.equal(target.fields.title,'Bulk CI');
+assert.deepEqual(target.target.gallery,group.photos);
+let existingGroup={id:randomUUID(),photos:[],fields:{...target.fields,title:'Bulk CI updated',price:'9001'},target:target.target};
+let editing=(await request(a,bulkPath,{method:'POST',token:staff,body:{revision:created.revision,draft:{stage:2,photos:[],groups:[existingGroup]}}})).data;
+const edited=(await request(b,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:editing.revision,groupId:existingGroup.id,channel:''}})).data;
+assert.equal(edited.productId,created.productId);
+const editedTarget=(await request(b,targetPath,{token:staff})).data;
+assert.equal(editedTarget.fields.title,'Bulk CI updated');assert.equal(editedTarget.fields.price,'9001.00');
+assert.deepEqual(editedTarget.target.gallery,group.photos);
+editing=(await request(a,bulkPath,{method:'POST',token:staff,body:{revision:edited.revision,draft:{stage:2,photos:[],groups:[{...existingGroup,id:randomUUID()}]}}})).data;
+await request(b,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:editing.revision,groupId:editing.draft.groups[0].id,channel:''},expected:[409]});
+const cleared=(await request(a,bulkPath,{method:'POST',token:staff,body:{revision:editing.revision,draft:blankBulk}})).data;
+let replacement=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:cleared.revision,data:placeholderBytes.toString('base64')},expected:[202]})).data;
+existingGroup={id:randomUUID(),photos:[placeholder.id],fields:editedTarget.fields,target:{...editedTarget.target,mode:'replace',gallery:[placeholder.id]}};
+replacement=(await request(b,bulkPath,{method:'POST',token:staff,body:{revision:replacement.revision,draft:{stage:2,photos:replacement.draft.photos,groups:[existingGroup]}}})).data;
+const replaced=(await request(a,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:replacement.revision,groupId:existingGroup.id,channel:''}})).data;
+assert.deepEqual((await request(b,targetPath,{token:staff})).data.target.gallery,[placeholder.id]);
 // Restore the same staged pool for separate browser proof.
-let reloaded=created;
+let reloaded=replaced;
 for(const bytes of [placeholderBytes,uploadBytes]){
  reloaded=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:reloaded.revision,data:bytes.toString('base64')},expected:[202]})).data;
 }
