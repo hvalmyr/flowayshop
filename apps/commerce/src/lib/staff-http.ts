@@ -9,7 +9,7 @@ import {validateProductDetailsWrite} from './product-details-write';
 import {validateCatalogPublication} from './catalog-publication';
 import {categoryParentAllowed} from './category-structure';
 import type {CategoryLink} from './category-structure';
-import { flowayDb } from './floway-db';
+import { flowayDb,rows } from './floway-db';
 import { permitted } from './staff-policy';
 import {currentStaff,staffBearer,staffProvider} from './staff-magic';
 import { isSettingKey,parseSetting,readSetting,writeSetting } from './core-settings';

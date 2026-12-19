@@ -22,7 +22,7 @@ async function identity(scope:MedusaContainer,email:string):Promise<StaffIdentit
   if(!role)return null;
   const service=scope.resolve<IAuthModuleService>(Modules.AUTH);
   const providers=await service.listProviderIdentities({provider:'emailpass',entity_id:email},{take:2});
-  if(providers.length!==1)return null;
+  if(providers.length!==1||!providers[0].auth_identity_id)return null;
   const native=await service.retrieveAuthIdentity(providers[0].auth_identity_id);
   if(native.app_metadata?.user_id!==actor_id)return null;
   return {actor_id,email,auth_identity_id:native.id};
