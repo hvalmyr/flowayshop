@@ -1,6 +1,10 @@
 # Status
 
-## Current — M3 A-01 targeted remediation (2026-12-19)
+## Current — M2 / A-01 accepted; A-02 authorized
+2026-12-19 owner closure: M2 independent [ACCEPT 6401865153](https://github.com/hvalmyr/flowayshop/pull/3#pullrequestreview-6401865153) at 5f2494acaabb9a3c3f209ff1fa1acc4b0671366e; A-01 independent [ACCEPT 6422110936](https://github.com/hvalmyr/flowayshop/pull/4#pullrequestreview-6422110936) at 58c62c5d32b28557755a1fd105c0643a157822c7, tree f97a5faebc9ba1bfc6d835861202ef4aeec4452d, exact 5/5 workflows, 7/7 jobs and 336 original PNG per review. Owner explicitly approved both implemented visual gates in conversation, deferring design polish; authorized A-02 implementation. D-01/S-01/S-04/S-03/A-01 DONE, 11/26 P0 accepted and implemented (42.3%). A-02 authorized, not yet implemented or accepted. M3 remains in progress. Frozen M2 storefront tree b49693f52eac7fbe5f1e1d1c03e8dde7fdc778f7 unchanged. Production SMTP delivery/TLS and operations remain separate release gate; no merge, A-04, M4, real payment or production. Closure commit requires own exact CI; historical runtime PASS not inherited.
+
+
+## Historical — M3 A-01 targeted remediation (2026-12-19)
 Independent [REJECT 6421129388](https://github.com/hvalmyr/flowayshop/pull/4#pullrequestreview-6421129388) on `13ccdd1fb92b3462fce662b6d635ddafc367e8ad`, tree `c1ec793bfbb50ad85ac70cdaaf3758bce7fbd928`: 0 CRITICAL / 0 HIGH / 4 MEDIUM / 2 LOW. Reviewed predecessor exact CI 5/5, 7/7; original artifacts verified 266 PNG (not inherited candidate CI). MEDIUM-AUTH-01/02, MEDIUM-VIS-01, MEDIUM-EVIDENCE-01, LOW-VIS-02, LOW-DOC-01 only.
 - Auth: unconditional fragment scrubbing, explicit active-editor reauthentication or dismiss, busy deferral without clearing the editor; neutral synchronous rate admission and bounded best-effort asynchronous eligibility/issuance/transport for all addresses (4 concurrent, 120 total per worker; no public queue state, stale jobs expire after one minute). No production transport, new registration, schema change, role expansion or buyer changes. Preview overload/restart can drop a queued request; resend within existing limits. No claim of absolute network timing equality.
 - Targeted product editor picker inner scroll grid uses content-sized rows; whole-word gallery actions and photograph header; existing category list, design tokens and frozen M2 kept.

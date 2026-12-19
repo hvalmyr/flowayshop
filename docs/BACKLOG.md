@@ -1,5 +1,5 @@
 # Backlog
-Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP. DONE means documented technical evidence; F-01–F-06 independently accepted within M0/M1 technical scope as recorded below. Other DONE tasks require their own acceptance evidence. Closure-record CI is a separate gate.
+Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP. DONE means documented technical evidence; F-01–F-06, D-01/S-01/S-04/S-03 and A-01 independently accepted as recorded below. Other DONE tasks require their own acceptance evidence. Closure-record CI is a separate gate.
 
 | ID | Priority | Milestone | Dependencies | Task | Acceptance | Status |
 |---|---|---|---|---|---|---|
@@ -9,12 +9,12 @@ Canonical IDs. P0 launch mandatory; P1 post-1.0; P2 later. Milestones in ROADMAP
 | F-04 | P0 | M1 | F-03 | Core feasibility and environment | Fresh DB migration/health, policy isolation, manual availability enforcement and adapter feasibility proven | DONE |
 | F-05 | P0 | M1 | F-04 | Auth, roles, sessions and audit | Staff/customer isolation, separate customer/staff magic links, replay/expiry protection, session revocation, rate limits, denied cross-role calls, audited mutations | DONE |
 | F-06 | P0 | M1 | F-04 | Storage, jobs, settings | Private storage, durable retries, versioned settings, synthetic fixtures | DONE |
-| D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | PARTIAL |
-| S-01 | P0 | M2 | D-01,F-06 | Home/catalog/categories/product gallery | Enabled category tree and products, initial New Year only, 2:3 hover/swipe/keyboard gallery, fields per product scope, empty/error states | PARTIAL |
-| S-04 | P0 | M2 | S-01 | Catalog search (split from S-02) | Accurate effectively visible-only results, persistent query URL, empty/error states | PARTIAL |
+| D-01 | P0 | M2 | F-04 | Swiss design system | Tokens/layout/components light, Cyrillic, keyboard/contrast at 320px+ | DONE |
+| S-01 | P0 | M2 | D-01,F-06 | Home/catalog/categories/product gallery | Enabled category tree and products, initial New Year only, 2:3 hover/swipe/keyboard gallery, fields per product scope, empty/error states | DONE |
+| S-04 | P0 | M2 | S-01 | Catalog search (split from S-02) | Accurate effectively visible-only results, persistent query URL, empty/error states | DONE |
 | S-02 | P1 | M2 | S-04 | Filter/sort/favourites | Filter/sort and URL persist, results accurate, guest favourites survive reload | OPEN |
-| S-03 | P0 | M2 | S-01 | Delivery/payment, contacts and SEO | Separate editable pages, verified links, metadata, canonical/sitemap/robots | PARTIAL |
-| A-01 | P0 | M3 | F-05,F-06 | Admin catalog and manual visibility | Role-gated category/subcategory CRUD and ordering, main/additional photos, price/description/composition, visibility/drafts/duplicate; no quantity/SKU input | PARTIAL |
+| S-03 | P0 | M2 | S-01 | Delivery/payment, contacts and SEO | Separate editable pages, verified links, metadata, canonical/sitemap/robots | DONE |
+| A-01 | P0 | M3 | F-05,F-06 | Admin catalog and manual visibility | Role-gated category/subcategory CRUD and ordering, main/additional photos, price/description/composition, visibility/drafts/duplicate; no quantity/SKU input | DONE |
 | A-02 | P0 | M3 | A-01 | Bulk photo workflow | Bulk photos and mass edits, main/order, safe drafts/retry/publish/mobile; detailed UX pending owner discussion (50 images working target) | OPEN |
 | A-03 | P1 | M3 | A-02 | CSV/XLSX import/export | Roundtrip valid rows, rejected formulas/invalid rows, no duplicates | OPEN |
 | A-04 | P0 | M3 | A-01 | Order/customer/settings admin | Role-limited order/customer views, transitions, delivery/promo/season/banner/collection config and audit; admin-controlled winter mode, schedule and off switch | OPEN |
@@ -151,3 +151,7 @@ F-05 historical accepted baseline unchanged; changed M3 staff auth contract requ
 
 ## A-01 targeted remediation — 2026-12-19
 Independent [REJECT 6421129388](https://github.com/hvalmyr/flowayshop/pull/4#pullrequestreview-6421129388). A-01 remains PARTIAL; remediation exclusively six findings. New exact CI and independent evidence required, no inherited acceptance. Production SMTP real delivery deferred by owner, both owner visual gates OPEN. 11/26 implemented, 6/26 accepted; all IDs and statuses preserved.
+
+
+## Owner closure — 2026-12-19
+2026-12-19 owner closure: M2 independent [ACCEPT 6401865153](https://github.com/hvalmyr/flowayshop/pull/3#pullrequestreview-6401865153) at 5f2494acaabb9a3c3f209ff1fa1acc4b0671366e; A-01 independent [ACCEPT 6422110936](https://github.com/hvalmyr/flowayshop/pull/4#pullrequestreview-6422110936) at 58c62c5d32b28557755a1fd105c0643a157822c7, tree f97a5faebc9ba1bfc6d835861202ef4aeec4452d, exact 5/5 workflows, 7/7 jobs and 336 original PNG per review. Owner explicitly approved both implemented visual gates in conversation, deferring design polish; authorized A-02 implementation. D-01/S-01/S-04/S-03/A-01 DONE, 11/26 P0 accepted and implemented (42.3%). A-02 authorized, not yet implemented or accepted. M3 remains in progress. Frozen M2 storefront tree b49693f52eac7fbe5f1e1d1c03e8dde7fdc778f7 unchanged. Production SMTP delivery/TLS and operations remain separate release gate; no merge, A-04, M4, real payment or production. Closure commit requires own exact CI; historical runtime PASS not inherited.
