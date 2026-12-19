@@ -26,6 +26,15 @@ const after=await fetch(a+'/store/products/'+f.productId+'?fields=id',{headers:{
 assert.equal(after.status,200);
 console.log('PASS restarted two-worker HTTP catalog and valid write after audited recovery');
 
+// Real restart of both Commerce servers, not only page navigation.
+for(const base of [a,b]){
+ const draft=await fetch(base+'/floway/staff/catalog/bulk',{headers:{authorization:'Bearer '+f.browser.otherToken},signal:AbortSignal.timeout(15000)});
+ assert.equal(draft.status,200);assert.deepEqual(await draft.json(),f.bulkRestart);
+ const receipt=await fetch(base+'/floway/staff/catalog/bulk/receipt/'+f.bulkReceiptKey,{headers:{authorization:'Bearer '+f.token},signal:AbortSignal.timeout(15000)});
+ assert.equal(receipt.status,200);assert.deepEqual(await receipt.json(),{result:'success',productId:f.bulkProductId});
+}
+console.log('PASS A-02 server draft and successful apply receipt survive actual two-worker restart');
+
 const browser=JSON.parse(await readFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'browser-recovery-ci.json'),'utf8'));
 const child=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_RECOVERY:JSON.stringify(browser),FLOWAY_M3_CHANNEL:f.browser.channel,FLOWAY_M3_REGION:f.browser.region,FLOWAY_M3_STORE_KEY:f.key,FLOWAY_M3_TEST_TOKEN:f.token,FLOWAY_M3_OTHER_TOKEN:f.browser.otherToken},stdio:'inherit',timeout:180000});
 assert.equal(await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)}),0,'Browser reconciled recovery');

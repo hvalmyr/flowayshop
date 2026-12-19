@@ -783,16 +783,23 @@ replacement=(await request(b,bulkPath,{method:'POST',token:staff,body:{revision:
 const replaced=(await request(a,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:replacement.revision,groupId:existingGroup.id,channel:''}})).data;
 assert.deepEqual((await request(b,targetPath,{token:staff})).data.target.gallery,[placeholder.id]);
 // Restore the same staged pool for separate browser proof.
-let reloaded=replaced;
+const appendTarget=(await request(a,targetPath,{token:staff})).data;
+let addition=(await request(b,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:replaced.revision,data:uploadBytes.toString('base64')},expected:[202]})).data;
+const appendGroup={id:randomUUID(),photos:[upload.id],fields:appendTarget.fields,target:{...appendTarget.target,mode:'append',gallery:[upload.id,placeholder.id]}};
+addition=(await request(a,bulkPath,{method:'POST',token:staff,body:{revision:addition.revision,draft:{stage:2,photos:addition.draft.photos,groups:[appendGroup]}}})).data;
+const appended=(await request(b,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:addition.revision,groupId:appendGroup.id,channel:''}})).data;
+assert.deepEqual((await request(a,targetPath,{token:staff})).data.target.gallery,[upload.id,placeholder.id]);
+let reloaded=appended;
 for(const bytes of [placeholderBytes,uploadBytes]){
  reloaded=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:reloaded.revision,data:bytes.toString('base64')},expected:[202]})).data;
 }
 const partialTarget=(await request(a,targetPath,{token:staff})).data;
-const partialExisting={id:randomUUID(),photos:[],fields:{...partialTarget.fields,title:'Bulk partial first'},target:partialTarget.target};
+const partialExisting={id:randomUUID(),photos:[],fields:{...partialTarget.fields,title:'Bulk partial first',visible:false},target:partialTarget.target};
 const invalidGroup={id:randomUUID(),photos:reloaded.draft.photos,fields:{...group.fields,title:''}};
 let partial=(await request(a,bulkPath,{method:'POST',token:staff,body:{revision:reloaded.revision,draft:{stage:2,photos:reloaded.draft.photos,groups:[partialExisting,invalidGroup]}}})).data;
 partial=(await request(b,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:partial.revision,groupId:partialExisting.id,channel:''}})).data;
 assert.deepEqual(partial.draft.groups,[invalidGroup]);
+assert.equal((await request(b,targetPath,{token:staff})).data.fields.visible,false);
 const afterFirst=(await request(a,'/floway/staff/catalog/version',{token:staff})).data.version;
 await request(a,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:partial.revision,groupId:invalidGroup.id,channel:channel.id},expected:[400]});
 assert.equal((await request(b,'/floway/staff/catalog/version',{token:staff})).data.version,afterFirst);
@@ -884,5 +891,13 @@ try{
   }
   console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
 }finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
-await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
+// A distinct owner retains a stage-two draft across the actual restart.
+let bulkRestart=(await request(a,bulkPath,{token:secondOwner})).data;
+assert.deepEqual(bulkRestart.draft,blankBulk);
+const restartBytes=await sharp({create:{width:24,height:32,channels:3,background:{r:0,g:90,b:150}}}).png().toBuffer();
+const restartUpload=(await request(b,bulkPath+'/upload',{method:'POST',token:secondOwner,body:{revision:bulkRestart.revision,data:restartBytes.toString('base64')},expected:[202]})).data;
+assert.equal(restartUpload.asset.state,'ready');
+const restartGroup={id:randomUUID(),photos:[restartUpload.asset.id],fields:{...group.fields,title:'Restart retained',visible:false}};
+bulkRestart=(await request(a,bulkPath,{method:'POST',token:secondOwner,body:{revision:restartUpload.revision,draft:{stage:2,photos:restartUpload.draft.photos,groups:[restartGroup]}}})).data;
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({bulkRestart,bulkReceiptKey:group.id,bulkProductId:created.productId,pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

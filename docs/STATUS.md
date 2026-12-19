@@ -1,5 +1,8 @@
 # Status
 
+## A-02 increment — restart, append and visibility assertions (2026-12-19)
+Added concrete post-restart two-worker draft and success receipt equality checks to the existing audited offline restart pipeline, native gallery append/main order and visibility off assertions. Existing hidden draft without a price set is supported. Unit/syntax checks local only; exact runtime CI and original screenshots remain the release/review gate. No independent review or owner acceptance of A-02 yet. No merge.
+
 ## A-02 increment — recovery and load evidence (2026-12-19)
 Added owner-scoped bulk receipt projection and UI recovery for lost apply response; unknown outcome remains fenced. Added full-load two-worker 50 actual photo staging with preserved rate limit, 51st refusal, browser thumbnails at four widths, relogin, explicit confirmation refusal, lost response recovery, existing edit and partial batch validation assertions. Targeted Node suite 19/19 PASS; syntax checks PASS. Exact CI and original screenshots are required before final review; restart/uncertain reconciliation evidence remains open. M2 and A-01 accepted, 11/26 P0. No merge or SMTP release.
 

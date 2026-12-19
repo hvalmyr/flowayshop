@@ -23,7 +23,8 @@ export async function bulkTarget(req:MedusaRequest,db:Database,id:string){
   const p=obj(result.data[0]);if(result.data.length!==1||!p||p.id!==id)return null;
   const variants=list(p.variants),categories=list(p.categories);
   if(!variants||variants.length!==1||variants[0].manage_inventory!==false||typeof variants[0].id!=='string'||!categories||categories.length>1||typeof p.title!=='string'||!['draft','published'].includes(String(p.status)))return null;
-  const prices=list(obj(variants[0].price_set)?.prices);
+  const priceSet=variants[0].price_set;
+  const prices=priceSet===null?[]:list(obj(priceSet)?.prices);
   if(!prices||prices.length>1)return null;
   const minor=prices.length?plainPrice(prices[0]):null;
   if(prices.length&&(minor===null||typeof prices[0].id!=='string'))return null;
