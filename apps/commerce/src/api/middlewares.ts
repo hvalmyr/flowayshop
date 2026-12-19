@@ -29,4 +29,3 @@ export default defineMiddlewares({
     { matcher: '/store/product-categories/:id', method: ['GET'], middlewares: [catalogGate(false, true)] }
   ]
 });
-

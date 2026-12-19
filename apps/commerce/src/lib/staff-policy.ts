@@ -28,4 +28,3 @@ export function permitted(role:StaffRole,method:string,path:string):boolean{
   }
   return role==='owner'&&(method==='GET'||method==='POST')&&(setup.test(path)||channels.test(path));
 }
-

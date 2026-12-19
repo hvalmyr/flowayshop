@@ -42,4 +42,3 @@ export default async function seed({container}:ExecArgs){
   console.log('PASS actual Floway schema v6 to v7 upgrade preserving existing seeded native staff and roles; legacy signed bearer prepared');
   console.log('PASS synthetic staff role seed and unrelated native customer fixture');
 }
-

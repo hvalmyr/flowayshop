@@ -841,4 +841,3 @@ if(typeof window!=='undefined'){
  if(!handleMagicFragment())loginView();
 }
 `;
-
