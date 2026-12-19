@@ -752,6 +752,10 @@ const applied=await Promise.all([a,b].map(worker=>request(worker,bulkPath+'/appl
 assert.deepEqual(applied.map(x=>x.status).sort(),[200,409]);
 const created=applied.find(x=>x.status===200).data;
 assert.deepEqual(created.draft,blankBulk);
+const bulkReceipt=bulkPath+'/receipt/'+group.id;
+assert.deepEqual((await request(b,bulkReceipt,{token:staff})).data,{result:'success',productId:created.productId});
+assert.deepEqual((await request(b,bulkReceipt,{token:secondOwner})).data,{result:'unrecorded',productId:null});
+await request(a,bulkReceipt,{token:reader,expected:[403]});
 const nativeBulk=(await request(a,'/admin/products/'+created.productId,{token:staff})).data.product;
 assert.equal(nativeBulk.title,'Bulk CI');assert.equal(nativeBulk.status,'published');
 assert.deepEqual((await request(b,'/floway/staff/assets/product/'+created.productId,{token:staff})).data.ids,group.photos);
@@ -783,6 +787,18 @@ let reloaded=replaced;
 for(const bytes of [placeholderBytes,uploadBytes]){
  reloaded=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:reloaded.revision,data:bytes.toString('base64')},expected:[202]})).data;
 }
+const partialTarget=(await request(a,targetPath,{token:staff})).data;
+const partialExisting={id:randomUUID(),photos:[],fields:{...partialTarget.fields,title:'Bulk partial first'},target:partialTarget.target};
+const invalidGroup={id:randomUUID(),photos:reloaded.draft.photos,fields:{...group.fields,title:''}};
+let partial=(await request(a,bulkPath,{method:'POST',token:staff,body:{revision:reloaded.revision,draft:{stage:2,photos:reloaded.draft.photos,groups:[partialExisting,invalidGroup]}}})).data;
+partial=(await request(b,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:partial.revision,groupId:partialExisting.id,channel:''}})).data;
+assert.deepEqual(partial.draft.groups,[invalidGroup]);
+const afterFirst=(await request(a,'/floway/staff/catalog/version',{token:staff})).data.version;
+await request(a,bulkPath+'/apply',{method:'POST',token:staff,body:{revision:partial.revision,groupId:invalidGroup.id,channel:channel.id},expected:[400]});
+assert.equal((await request(b,'/floway/staff/catalog/version',{token:staff})).data.version,afterFirst);
+assert.deepEqual((await request(b,bulkPath,{token:staff})).data.draft,partial.draft);
+await request(a,bulkPath,{method:'POST',token:staff,body:{revision:partial.revision,draft:{stage:1,photos:partial.draft.photos,groups:[]}}});
+console.log('PASS A-02 partial batch keeps failed validation row and preserves successful edit');
 console.log('PASS A-02 owner-scoped durable bulk draft, duplicate upload, cross-worker CAS, foreign photo refusal, zero pre-confirmation mutation, single publication and replay refusal');
 
 // A-01: actual owner/reader browser UI with Magic Link reauthentication,
@@ -792,6 +808,31 @@ const browserDuplicate=(await admin('/admin/products',{...productBody('draft'),h
 assert.equal(browserDuplicate.handle,browserDuplicateHandle);
 const m3Worker=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
 try{
+  // Fifty distinct real images, use the actual shared A-01 upload limit.
+  // Never reset the rate table or bypass processing; wait out a 429.
+  let large=(await request(a,bulkPath,{token:secondOwner})).data;
+  for(let i=0;i<50;i++){
+    const bytes=await sharp({create:{width:24,height:32,channels:3,background:{r:i*5,g:90,b:150}}}).png().toBuffer();
+    let tries=0;
+    for(;;){
+      const uploaded=await request(i%2?a:b,bulkPath+'/upload',{method:'POST',token:secondOwner,body:{revision:large.revision,data:bytes.toString('base64')},expected:[202,429]});
+      if(uploaded.status===202){large=uploaded.data;break;}
+      assert.ok(++tries<=2,'Bulk rate recovery');await sleep(61000);
+    }
+  }
+  assert.equal(large.draft.photos.length,50);assert.equal(new Set(large.draft.photos).size,50);
+  const extra=await sharp({create:{width:24,height:32,channels:3,background:'#ffef00'}}).png().toBuffer();
+  const limit=await request(a,bulkPath+'/upload',{method:'POST',token:secondOwner,body:{revision:large.revision,data:extra.toString('base64')},expected:[409,429]});
+  if(limit.status===429){await sleep(61000);await request(a,bulkPath+'/upload',{method:'POST',token:secondOwner,body:{revision:large.revision,data:extra.toString('base64')},expected:[409]});}
+  const photoDeadline=Date.now()+120000;
+  for(;;){
+    const status=await Promise.all(large.draft.photos.map(id=>request(b,'/floway/staff/assets/'+id,{token:secondOwner})));
+    if(status.every(r=>r.data.state==='ready'))break;
+    assert.ok(Date.now()<photoDeadline,'All 50 staged images become ready');await sleep(1500);
+  }
+  assert.deepEqual((await request(b,bulkPath,{token:secondOwner})).data.draft,large.draft);
+  console.log('PASS real A-02 50 distinct private photos, 51st rejected, rate limit retained and cross-worker ready state');
+
   const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
   const code=await new Promise((resolve,reject)=>{m3Browser.once('error',reject);m3Browser.once('close',resolve)});
   assert.equal(code,0,'M3 actual browser probe');

@@ -738,7 +738,7 @@ async function bulkView(){
      try{
        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(f)});
        const r=await api(path+'/upload','POST',{revision:state.revision,data});state={revision:r.data.revision,draft:r.data.draft};files.shift();report('Загружено '+state.draft.photos.length+' / 50; осталось '+files.length);
-     }catch(e){if(e instanceof HttpError&&[401,403].includes(e.status))throw e;report('Не загружено: '+f.name+' · '+e.message+'. Повторите после устранения ошибки.');break}
+     }catch(e){if(e instanceof HttpError&&[401,403].includes(e.status))throw e;report(e instanceof HttpError&&e.status===429?'Лимит загрузки: подождите минуту и нажмите «Повторить загрузку». Осталось '+files.length:'Не загружено: '+f.name+' · '+e.message+'. Повторите после устранения ошибки.');break}
    }
    await statuses();render();
  }
@@ -759,6 +759,7 @@ async function bulkView(){
    clearPhotos();host.replaceChildren();
    const top=el('div',undefined,'heading-row'),reload=el('button','Перечитать черновик');reload.type='button';reload.addEventListener('click',()=>{if(busy)return;if(saveError&&!confirm('Отказаться от несохранённых изменений и перечитать серверный черновик?'))return;saveError=null;run(recover)});top.append(el('h1','Массовая загрузка'),button('К товарам',async()=>productsView('',0,'')),reload);host.append(top);
    host.append(el('p','Этап '+state.draft.stage+' из 2 · серверный черновик. Изменения каталога пока не применяются.','muted'));
+   if(state.blocked){host.append(el('p','Применение ожидает сверки. Черновик сохранён; до сверки не создавайте товары повторно.','muted'));return;}
    const controls=el('div',undefined,'actions');controls.append(button('Отменить сессию',async()=>{if(!confirm('Удалить незавершённую сессию? Уже опубликованные товары не изменятся.'))return;await update({stage:1,photos:[],groups:[]});files=[];history=[];selection.clear();render()}));host.append(controls);
    if(state.draft.stage===2){renderTable();return}
    const existing=panel('Существующие товары'),search=field(existing,'bulk-search','Поиск товара','','search');
@@ -785,7 +786,7 @@ async function bulkView(){
      if(!choices.childElementCount)choices.append(el('p','Товары не найдены'));
    }));host.append(existing);
    const picker=el('input');picker.type='file';picker.multiple=true;picker.accept='image/jpeg,image/png,image/webp';picker.setAttribute('aria-label','Выберите фотографии');picker.addEventListener('change',()=>{files.push(...picker.files);picker.value='';run(upload)});controls.append(picker,button('Проверить обработку',async()=>{await statuses();render()}));
-   if(files.length)controls.append(button('Повторить загрузку ('+files.length+')',upload),button('Убрать очередь',async()=>{if(confirm('Убрать ещё не загруженные файлы?')){files=[];render()}}));
+   if(files.length)controls.append(el('span','Незагруженные файлы останутся только в этой вкладке.','muted'),button('Повторить загрузку ('+files.length+')',upload),button('Убрать очередь',async()=>{if(confirm('Убрать ещё не загруженные файлы?')){files=[];render()}}));
    const range=el('input');range.type='range';range.min='64';range.max='160';range.value=String(size);range.setAttribute('aria-label','Размер миниатюр');range.addEventListener('input',()=>{size=Number(range.value);host.style.setProperty('--bulk-size',size+'px')});controls.append(range,button(panelOpen?'Свернуть группы':'Показать группы',async()=>{panelOpen=!panelOpen;render()}));
    host.style.setProperty('--bulk-size',size+'px');
    const width=el('input');width.type='range';width.min='20';width.max='55';width.value=String(sidebarWidth);width.setAttribute('aria-label','Ширина панели групп');width.addEventListener('input',()=>{sidebarWidth=Number(width.value);host.style.setProperty('--bulk-side',sidebarWidth+'%')});controls.append(width);host.style.setProperty('--bulk-side',sidebarWidth+'%');
@@ -860,15 +861,19 @@ async function bulkView(){
    applyPanel.append(button('Подтвердить и применить',async()=>{
      if(!channel.value&&state.draft.groups.some(g=>!g.target))throw Error('Выберите канал продаж');
      if(!confirm('Применить изменения для '+state.draft.groups.length+' товаров? Видимые товары будут опубликованы.'))return;
-     let completed=0;const ids=state.draft.groups.map(g=>g.id);
+     let completed=0,activeId=null;const ids=state.draft.groups.map(g=>g.id);
      try{
        for(const id of ids){
-         const r=await api(path+'/apply','POST',{revision:state.revision,groupId:id,channel:channel.value});
-         state={revision:r.data.revision,draft:r.data.draft};completed++;report('Применено '+completed+' / '+ids.length);
+         activeId=id;const r=await api(path+'/apply','POST',{revision:state.revision,groupId:id,channel:channel.value});
+         state={revision:r.data.revision,draft:r.data.draft};completed++;activeId=null;report('Применено '+completed+' / '+ids.length);
        }
      }catch(e){
-       await recover();report('Подтверждено обработанных: '+completed+'. '+e.message+'. Проверьте каталог перед повтором.');
-       throw e;
+       if(e instanceof HttpError&&[401,403].includes(e.status))throw e;
+       const receipt=activeId?await api(path+'/receipt/'+activeId).then(r=>r.data).catch(()=>null):null;
+       if(receipt?.result==='success')completed++;
+       await recover();report('Подтверждено обработанных: '+completed+'. '+(receipt?.result==='success'?'Последняя запись подтверждена сервером.':e.message)+'. Проверьте оставшиеся строки перед повтором.');
+       if(receipt?.result!=='success')throw e;
+       return;
      }
      await statuses();render();report('Обработано товаров: '+completed);
    },'primary','bulk-apply'));host.append(applyPanel);

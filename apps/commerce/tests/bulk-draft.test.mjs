@@ -51,4 +51,8 @@ test('existing product target is unique and gallery union/replacement is exact',
  assert.equal(permitted('owner','GET','/floway/staff/catalog/bulk/products/prod_ABC'),true);
  assert.equal(permitted('catalog_reader','GET','/floway/staff/catalog/bulk/products/prod_ABC'),false);
  assert.equal(permitted('owner','POST','/floway/staff/catalog/bulk/products/prod_ABC'),false);
+ const receipt='/floway/staff/catalog/bulk/receipt/'+randomUUID();
+ assert.equal(permitted('owner','GET',receipt),true);
+ assert.equal(permitted('catalog_reader','GET',receipt),false);
+ assert.equal(permitted('owner','POST',receipt),false);
 });

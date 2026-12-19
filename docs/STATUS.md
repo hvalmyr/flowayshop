@@ -1,5 +1,8 @@
 # Status
 
+## A-02 increment — recovery and load evidence (2026-12-19)
+Added owner-scoped bulk receipt projection and UI recovery for lost apply response; unknown outcome remains fenced. Added full-load two-worker 50 actual photo staging with preserved rate limit, 51st refusal, browser thumbnails at four widths, relogin, explicit confirmation refusal, lost response recovery, existing edit and partial batch validation assertions. Targeted Node suite 19/19 PASS; syntax checks PASS. Exact CI and original screenshots are required before final review; restart/uncertain reconciliation evidence remains open. M2 and A-01 accepted, 11/26 P0. No merge or SMTP release.
+
 ## A-02 increment — existing-product edits (2026-12-19)
 Added simple existing-product snapshot and conflict check, field apply, gallery keep/append/replace and main/order, retaining A-01 asset ownership requirements for gallery changes. Native create DTO category_ids corrected after prior exact CI typecheck failure. Local 19/19 targeted tests PASS; exact CI and browser artifacts pending. Existing imported complex products are explicitly refused. Full 50-photo actual workflow, restart, interrupted apply/reconciliation evidence and final independent review still outstanding; A-02 remains unaccepted. No merge.
 

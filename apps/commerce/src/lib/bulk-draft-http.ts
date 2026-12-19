@@ -33,7 +33,9 @@ async function save(db:Database,owner:string,draft:BulkDraft):Promise<Stored>{
 }
 export async function readBulkDraft(req:MedusaRequest,res:MedusaResponse){
   const [stored]=await rows<Stored>(flowayDb(req.scope),'select revision::text,draft from floway_core.bulk_draft where actor_id=?',[actor(req)]);
-  res.json(stored??{revision:'0',draft:emptyBulkDraft()});
+  res.setHeader('Cache-Control','no-store');
+  const blocked=await applying(flowayDb(req.scope),actor(req));
+  res.json({...(stored??{revision:'0',draft:emptyBulkDraft()}),...(blocked?{blocked:true}:{})});
 }
 export async function writeBulkDraft(req:MedusaRequest,res:MedusaResponse){
   const b=record(req.body),draft=parseBulkDraft(b?.draft);
@@ -60,7 +62,7 @@ export async function uploadBulkPhoto(req:MedusaRequest,res:MedusaResponse){
   if(!req.is('application/json')||!b||Object.keys(b).length!==2||!validBulkRevision(b.revision)){res.status(400).json({message:'Invalid bulk upload'});return;}
   let bytes:Buffer;try{bytes=decodeUpload(b.data);}catch{res.status(400).json({message:'Invalid image'});return;}
   // Reuse the same per-owner limit and decoder as A-01 (not a bypass).
-  if(!await rateLimit(db,'asset:'+owner,20)){res.status(429).json({message:'Try again later'});return;}
+  if(!await rateLimit(db,'asset:'+owner,20)){res.setHeader('Retry-After','60');res.status(429).json({message:'Try again later'});return;}
   const outcome=await db.transaction(async trx=>{
     const current=await lockDraft(trx,owner);
     if(await applying(trx,owner))return {status:409,data:{message:'Bulk apply pending or uncertain; reconciliation required'}};
@@ -164,4 +166,13 @@ export async function applyBulkGroup(req:MedusaRequest,res:MedusaResponse){
     await finishNativeMutation(db,pending,500,productId);
     res.status(500).json({message:'Bulk apply outcome uncertain; reconciliation required'});
   }
+}
+
+// Receipt projection for the authenticated owner only. A lost response cannot
+// cause a second create; absence is not a proof of failure.
+export async function readBulkReceipt(req:MedusaRequest,res:MedusaResponse){
+  const key=req.params.id;
+  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(key)){res.status(400).json({message:'Invalid group ID'});return;}
+  const [receipt]=await rows<{result:string;entity:string}>(flowayDb(req.scope),"select result,entity from floway_core.audit where actor=? and change->>'requestKey'=? and action in ('products.bulk_create','products.bulk_update')",[actor(req),key]);
+  res.setHeader('Cache-Control','no-store');res.json(receipt?{result:receipt.result,productId:receipt.result==='success'?receipt.entity:null}:{result:'unrecorded',productId:null});
 }

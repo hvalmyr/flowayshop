@@ -9,6 +9,7 @@ export function permitted(role:StaffRole,method:string,path:string):boolean{
   if(/^\/floway\/staff\/assets\/[a-f0-9-]{36}\/retry$/.test(path))return role==='owner'&&method==='POST';
   if(path==='/floway/staff/catalog/bulk')return role==='owner'&&(method==='GET'||method==='POST');
   if(/^\/floway\/staff\/catalog\/bulk\/products\/prod_[A-Za-z0-9]+$/.test(path))return role==='owner'&&method==='GET';
+  if(/^\/floway\/staff\/catalog\/bulk\/receipt\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(path))return role==='owner'&&method==='GET';
   if(path==='/floway/staff/catalog/bulk/upload'||path==='/floway/staff/catalog/bulk/apply')return role==='owner'&&method==='POST';
   if(path==='/floway/staff/catalog/receipt')return role==='owner'&&method==='POST';
   if(path==='/floway/staff/catalog/version'||path==='/floway/staff/catalog/session')return method==='GET'&&(role==='owner'||role==='catalog_reader');

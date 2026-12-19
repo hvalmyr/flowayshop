@@ -737,10 +737,44 @@ try{
  await evaluate('Array.from(document.querySelectorAll(".bulk-workspace button")).find(b=>b.textContent==="К товарам").click()');await waitIdle();
  await click('#bulk-open');await waitIdle();await waitFor('!!document.querySelector(".bulk-table")');
  assert.equal(await evaluate('document.querySelector(".bulk-table input[id$=-title]").value'),'Bulk browser fixture');
- await evaluate('Array.from(document.querySelectorAll(".bulk-workspace button")).find(b=>b.textContent==="Отменить сессию").click()');await waitIdle();
- await waitFor('!!document.querySelector(".bulk-pool")');
+ await fill('#bulk-channel',channel);
+ await screenshot('bulk-confirm-1440');
+ rejectNextDialog=true;await click('#bulk-apply');await waitIdle();
+ assert.equal(await evaluate('!!document.querySelector(".bulk-table")'),true);
+ lossPath='/floway/staff/catalog/bulk/apply';captured=null;
+ await send('Fetch.enable',{patterns:[{urlPattern:origin+lossPath,requestStage:'Response'}]});
+ await click('#bulk-apply');await waitIdle();await waitFor('!!document.querySelector(".bulk-pool")');
+ await send('Fetch.disable');assert.equal(captured?.status,200);
+ await waitFor('document.querySelector("#main").textContent.includes("Подтверждено обработанных: 1")');
+ const bulkProduct=(await native('/admin/products?q='+encodeURIComponent('Bulk browser fixture')+'&fields=id,title,status')).products.find(p=>p.title==='Bulk browser fixture');
+ assert.ok(bulkProduct);assert.equal(bulkProduct.status,'draft');
+ assert.equal((await native('/floway/staff/assets/product/'+bulkProduct.id)).ids.length,2);
+ await screenshot('bulk-applied-1440');
+ // Select existing product without new photos; save changes and inspect native outcome.
+ await fill('#bulk-search','Bulk browser fixture');await byText('.bulk-workspace button','Найти');await waitIdle();
+ await byText('.bulk-workspace button','Bulk browser fixture');await waitIdle();
+ await waitFor('document.querySelectorAll(".bulk-group-photos img[src^=blob]").length===2');
+ await screenshot('bulk-existing-1440');
+ await byText('.bulk-workspace button','Подтвердить группы и продолжить');await waitIdle();
+ await waitFor('!!document.querySelector(".bulk-table")');
+ const existingTitle=await evaluate('document.querySelector(".bulk-table input[id$=-title]").id');
+ await fill('#'+existingTitle,'Bulk browser edited');await waitFor('document.querySelector("#main").textContent.includes("Сохранено на сервере")');
+ await click('#bulk-apply');await waitIdle();await waitFor('!!document.querySelector(".bulk-pool")');
+ assert.equal((await native('/admin/products/'+bulkProduct.id)).product.title,'Bulk browser edited');
+ // Fifty ready thumbnails are displayed, cross-actor login isolates the draft.
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('second-owner@example.invalid');
+ await click('#bulk-open');await waitIdle();await waitFor('document.querySelectorAll(".bulk-pool img[src^=blob]").length===50');
+ for(const width of [320,390,768,1440]){await viewport(width);await screenshot('bulk-fifty-'+width);assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true)}
+ await click('.bulk-pool .bulk-photo');await waitIdle();await click('.bulk-pool .bulk-photo');await waitIdle();
+ await waitFor('document.querySelectorAll(".bulk-groups .bulk-group").length===1');
+ await screenshot('bulk-fifty-group-1440');
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('second-owner@example.invalid');
+ await click('#bulk-open');await waitIdle();await waitFor('document.querySelectorAll(".bulk-groups .bulk-group").length===1');
+ await byText('.bulk-workspace button','Отменить сессию');await waitIdle();await waitFor('document.querySelectorAll(".bulk-pool .bulk-photo").length===0');
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid');
+ await click('#bulk-open');await waitIdle();await waitFor('!!document.querySelector(".bulk-pool")');
  await evaluate('Array.from(document.querySelectorAll(".bulk-workspace button")).find(b=>b.textContent==="К товарам").click()');await waitIdle();
- console.log('PASS A-02 real Chromium draft thumbnails, grouping, table edits, restore and four widths');
+ console.log('PASS A-02 real Chromium 50 thumbnails, grouping, table edits, relogin, confirmation refusal, native create/update and four widths');
  await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();await fill('#product-title','Native duplicate handle '+title);await fill('#product-channel',channel);
  assert.ok(process.env.FLOWAY_M3_DUP_HANDLE);forceDuplicate=true;
  // Simulate the extremely rare generated handle collision, not a tampered
