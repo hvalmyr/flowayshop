@@ -717,6 +717,37 @@ try {
   }
 } finally {storefront.kill();}
 
+// A-02 increment: real two-worker private staging and CAS, no product writes.
+const bulkPath='/floway/staff/catalog/bulk';
+const blankBulk={stage:1,photos:[],groups:[]};
+const bulkEpoch=(await request(a,'/floway/staff/catalog/version',{token:staff})).data.version;
+assert.deepEqual((await request(a,bulkPath,{token:staff})).data,{revision:'0',draft:blankBulk});
+for(const worker of [a,b]){
+ await request(worker,bulkPath,{token:reader,expected:[403]});
+ await request(worker,bulkPath,{expected:[401,403]});
+ await request(worker,bulkPath+'/upload',{method:'POST',token:reader,body:{revision:'0',data:placeholderBytes.toString('base64')},expected:[403]});
+ await request(worker,bulkPath+'/apply',{method:'POST',token:staff,body:{},expected:[403,404]});
+}
+let bulk=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:'0',data:placeholderBytes.toString('base64')},expected:[202]})).data;
+assert.equal(bulk.asset.id,placeholder.id);assert.equal(bulk.revision,'1');
+const duplicateBulk=(await request(b,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:bulk.revision,data:placeholderBytes.toString('base64')}})).data;
+assert.equal(duplicateBulk.revision,bulk.revision);assert.deepEqual(duplicateBulk.draft,bulk.draft);
+await request(b,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:'0',data:uploadBytes.toString('base64')},expected:[409]});
+bulk=(await request(b,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:bulk.revision,data:uploadBytes.toString('base64')},expected:[202]})).data;
+assert.deepEqual(bulk.draft.photos,[placeholder.id,upload.id]);
+assert.deepEqual((await request(a,bulkPath,{token:secondOwner})).data,{revision:'0',draft:blankBulk});
+await request(b,bulkPath,{method:'POST',token:secondOwner,body:{revision:'0',draft:bulk.draft},expected:[400]});
+const group={id:randomUUID(),photos:[upload.id,placeholder.id],fields:{title:'Bulk CI',price:'9000',category:root.id,description:'Fixture',composition:'Fixture',unit:'шт.',visible:true}};
+const grouped={stage:2,photos:bulk.draft.photos,groups:[group]};
+const competing=await Promise.all([a,b].map(worker=>request(worker,bulkPath,{method:'POST',token:staff,body:{revision:bulk.revision,draft:grouped},expected:[200,409]})));
+assert.deepEqual(competing.map(x=>x.status).sort(),[200,409]);
+const savedBulk=(await request(b,bulkPath,{token:staff})).data;
+assert.deepEqual(savedBulk.draft,grouped);
+assert.equal((await request(a,'/floway/staff/catalog/version',{token:staff})).data.version,bulkEpoch);
+assert.deepEqual((await request(a,staffGalleryPath,{token:staff})).data.ids,ordered);
+await request(a,bulkPath,{method:'POST',token:staff,body:{revision:savedBulk.revision,draft:{stage:1,photos:savedBulk.draft.photos,groups:[]}}});
+console.log('PASS A-02 owner-scoped durable bulk draft, duplicate upload, cross-worker CAS, foreign photo refusal and zero catalog mutation');
+
 // A-01: actual owner/reader browser UI with Magic Link reauthentication,
 // live API writes and the same real private image worker, separate evidence.
 const browserDuplicateHandle='floway-'+randomUUID();
@@ -777,3 +808,4 @@ try{
 }finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
 await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');
+

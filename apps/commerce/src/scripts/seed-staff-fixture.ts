@@ -25,7 +25,8 @@ export default async function seed({container}:ExecArgs){
   await db.transaction(async trx=>{
     const [counts]=await rows<{links:number;sessions:number}>(trx,'select (select count(*)::int from floway_core.staff_magic_link) links,(select count(*)::int from floway_core.staff_session) sessions');
     assert.deepEqual(counts,{links:0,sessions:0});
-    await trx.raw('drop table floway_core.staff_magic_link,floway_core.staff_session; delete from floway_core.schema_version where version=7');
+    assert.equal((await rows<{n:number}>(trx,'select count(*)::int as n from floway_core.bulk_draft'))[0].n,0);
+    await trx.raw('drop table floway_core.bulk_draft,floway_core.staff_magic_link,floway_core.staff_session; delete from floway_core.schema_version where version in (7,8)');
     const installed=await rows<{version:number}>(trx,'select version from floway_core.schema_version order by version');assert.deepEqual(installed.map(x=>x.version),[1,2,3,4,5,6]);
   });
   // Correctly signed legacy native-provider JWT using the pre-upgrade existing
@@ -36,8 +37,9 @@ export default async function seed({container}:ExecArgs){
   await migrateFloway(db);await migrateFloway(db);
   assert.deepEqual(await rows(db,'select actor_id,role,active from floway_core.staff_role order by actor_id'),assignments);
   assert.equal((await auth.retrieveAuthIdentity(native.id)).app_metadata?.user_id,user.id);
-  assert.deepEqual((await rows<{version:number}>(db,'select version from floway_core.schema_version order by version')).map(x=>x.version),[1,2,3,4,5,6,7]);
+  assert.deepEqual((await rows<{version:number}>(db,'select version from floway_core.schema_version order by version')).map(x=>x.version),[1,2,3,4,5,6,7,8]);
   await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'legacy-staff-fixture.json'),JSON.stringify({email,legacy,identity:native.id,actor:user.id}),{mode:0o600,flag:'wx'});
   console.log('PASS actual Floway schema v6 to v7 upgrade preserving existing seeded native staff and roles; legacy signed bearer prepared');
   console.log('PASS synthetic staff role seed and unrelated native customer fixture');
 }
+

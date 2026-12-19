@@ -19,7 +19,7 @@ export async function migrateFloway(db: Database) {
     await trx.raw("create schema if not exists floway_core");
     await trx.raw("create table if not exists floway_core.schema_version (version integer primary key)");
     const versions = await rows<{version:number}>(trx,"select version from floway_core.schema_version order by version");
-    if (versions.some((v,i)=>v.version!==i+1||v.version>7)) throw new Error('Unsupported Floway schema version');
+    if (versions.some((v,i)=>v.version!==i+1||v.version>8)) throw new Error('Unsupported Floway schema version');
     if (!versions.length) await trx.raw(`
       create table floway_core.account (
         id uuid primary key, email text not null unique, name text not null, phone text not null,
@@ -112,5 +112,14 @@ export async function migrateFloway(db: Database) {
       create index staff_session_actor on floway_core.staff_session(actor_id);
       insert into floway_core.schema_version(version) values(7);
     `);
+    if(versions.length<8)await trx.raw(`
+      create table floway_core.bulk_draft (
+        actor_id text primary key references floway_core.staff_role(actor_id),
+        revision integer not null check(revision>=0),
+        draft jsonb not null, updated_at timestamptz not null default now()
+      );
+      insert into floway_core.schema_version(version) values(8);
+    `);
   });
 }
+

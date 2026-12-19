@@ -7,6 +7,8 @@ import { staffBoundary, guardNativeMutation, denyRbac } from '../lib/staff-http'
 
 export default defineMiddlewares({
   routes: [
+    { matcher: '/floway/staff/catalog/bulk', method: ['POST'], bodyParser: {sizeLimit:'4mb'} },
+    { matcher: '/floway/staff/catalog/bulk/upload', method: ['POST'], bodyParser: {sizeLimit:'28mb'} },
     { matcher: '/floway/staff/assets', method: ['POST'], bodyParser: {sizeLimit:'28mb'} },
     { matcher: '/admin', middlewares: [authenticate('user',['bearer'],{requireMfa:false}),staffBoundary] },
     { matcher: '/admin/products', method: ['POST'], middlewares: [guardNativeMutation] },
@@ -27,3 +29,4 @@ export default defineMiddlewares({
     { matcher: '/store/product-categories/:id', method: ['GET'], middlewares: [catalogGate(false, true)] }
   ]
 });
+
