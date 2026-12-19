@@ -5,6 +5,13 @@ import {stageAsset} from './core-assets';
 import {decodeUpload} from './image-codec';
 import {localS3} from './asset-store';
 import {rateLimit} from './customer-auth';
+import {ContainerRegistrationKeys} from '@medusajs/framework/utils';
+import {createProductsWorkflow,updateProductsWorkflow} from '@medusajs/medusa/core-flows';
+import {randomUUID} from 'node:crypto';
+import {beginNativeMutation,finishNativeMutation,catalogReadVersion,previousCatalogRequest} from './catalog-boundary';
+import {catalogRequest} from './catalog-request';
+import {MANAGED} from './catalog-publication';
+import {prepareBulkFields} from './bulk-apply';
 type Stored={revision:string;draft:BulkDraft};
 const actor=(req:MedusaRequest)=>(req as AuthenticatedMedusaRequest).auth_context.actor_id;
 const record=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -13,6 +20,10 @@ async function lockDraft(db:Database,owner:string):Promise<Stored>{
   const [stored]=await rows<Stored>(db,'select revision::text,draft from floway_core.bulk_draft where actor_id=? for update',[owner]);
   if(!stored||!parseBulkDraft(stored.draft))throw Error('Bulk draft unavailable');
   return stored;
+}
+async function applying(db:Database,owner:string):Promise<boolean>{
+  const active=await rows<{id:string}>(db,"select a.id from floway_core.catalog_boundary b join floway_core.audit a on a.id=b.active where b.id=1 and a.actor=? and a.action='products.bulk_create'",[owner]);
+  return active.length>0;
 }
 async function save(db:Database,owner:string,draft:BulkDraft):Promise<Stored>{
   const [result]=await rows<Stored>(db,'update floway_core.bulk_draft set revision=revision+1,draft=?::jsonb,updated_at=now() where actor_id=? returning revision::text,draft',[JSON.stringify(draft),owner]);
@@ -28,6 +39,7 @@ export async function writeBulkDraft(req:MedusaRequest,res:MedusaResponse){
   const owner=actor(req),db=flowayDb(req.scope);
   const outcome=await db.transaction(async trx=>{
     const current=await lockDraft(trx,owner);
+    if(await applying(trx,owner))return {status:409,data:{message:'Bulk apply pending or uncertain; reconciliation required'}};
     if(current.revision!==b.revision)return {status:409,data:{message:'Bulk draft version conflict'}};
     // Only IDs already registered by the owner-scoped upload endpoint can enter
     // this draft. Neither arbitrary prior uploads nor another user's ID can be added.
@@ -49,6 +61,7 @@ export async function uploadBulkPhoto(req:MedusaRequest,res:MedusaResponse){
   if(!await rateLimit(db,'asset:'+owner,20)){res.status(429).json({message:'Try again later'});return;}
   const outcome=await db.transaction(async trx=>{
     const current=await lockDraft(trx,owner);
+    if(await applying(trx,owner))return {status:409,data:{message:'Bulk apply pending or uncertain; reconciliation required'}};
     if(current.revision!==b.revision)return {status:409,data:{message:'Bulk draft version conflict'}};
     if(current.draft.stage!==1||current.draft.photos.length>=MAX_BULK_PHOTOS)return {status:409,data:{message:'Bulk photo limit or stage reached'}};
     // Nested stageAsset transaction shares the locked draft transaction; on
@@ -60,4 +73,74 @@ export async function uploadBulkPhoto(req:MedusaRequest,res:MedusaResponse){
     return {status:202,data:{...stored,asset:{id:asset.id,state:asset.state}}};
   });
   res.status(outcome.status).json(outcome.data);
+}
+
+// One explicit group at a time. The draft lock and catalog fence prevent both
+// competing draft edits and native writes; the receipt survives process loss.
+export async function applyBulkGroup(req:MedusaRequest,res:MedusaResponse){
+  const b=record(req.body),owner=actor(req),db=flowayDb(req.scope);
+  if(!req.is('application/json')||!b||Object.keys(b).length!==3||!validBulkRevision(b.revision)||typeof b.groupId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(b.groupId)||typeof b.channel!=='string'||!/^sc_[A-Za-z0-9]+$/.test(b.channel)){
+    res.status(400).json({message:'Invalid bulk apply'});return;
+  }
+  const groupId=b.groupId,channel=b.channel,query=req.scope.resolve(ContainerRegistrationKeys.QUERY);
+  const prepared=await db.transaction(async trx=>{
+    const current=await lockDraft(trx,owner);
+    if(await applying(trx,owner))return {error:'Bulk apply pending or uncertain; reconciliation required',status:409} as const;
+    if(current.revision!==b.revision||current.draft.stage!==2)return {error:'Bulk draft version or stage conflict',status:409} as const;
+    const group=current.draft.groups.find(g=>g.id===groupId);
+    if(!group)return {error:'Unknown bulk group',status:400} as const;
+    let fields;try{fields=prepareBulkFields(group.fields);}catch{return {error:'Invalid fields; check title, price, category, composition and unit',status:400} as const;}
+    const epoch=await catalogReadVersion(trx);
+    if(epoch===null)return {error:'Catalog mutation pending',status:409} as const;
+    const channels=await query.graph({entity:'sales_channel',fields:['id','is_disabled'],filters:{id:channel}});
+    if(channels.data.length!==1||channels.data[0]?.is_disabled===true)return {error:'Sales channel unavailable',status:400} as const;
+    if(fields.category){
+      const categories=await query.graph({entity:'product_category',fields:['id'],filters:{id:fields.category}});
+      if(categories.data.length!==1)return {error:'Category unavailable',status:400} as const;
+    }
+    for(const id of group.photos){
+      const assets=await rows<{id:string}>(trx,"select id from floway_core.asset where id=? and owner=? and state='ready'",[id,owner]);
+      if(assets.length!==1)return {error:'Photo unavailable',status:400} as const;
+    }
+    const receipt=catalogRequest(groupId,'/floway/staff/catalog/bulk/apply',epoch,{revision:b.revision,group,channel});
+    if(await previousCatalogRequest(trx,owner,receipt))return {error:'Group already recorded; reload or reconcile',status:409} as const;
+    const pending=await beginNativeMutation(trx,owner,'products.bulk_create',groupId,['bulk_group'],true,epoch,receipt);
+    if(!pending)return {error:'Catalog changed or mutation pending',status:409} as const;
+    return {current,group,fields,pending} as const;
+  });
+  if('error' in prepared){res.status(prepared.status!).json({message:prepared.error});return;}
+  const {current,group,fields,pending}=prepared;
+  let productId:string|null=null;
+  try{
+    const metadata={ [MANAGED]:true,floway_visible:false,...(fields.details?{floway_details:fields.details}:{}) };
+    const {result}=await createProductsWorkflow(req.scope).run({input:{products:[{
+      title:fields.title,description:fields.description,status:'draft',handle:'floway-'+randomUUID(),metadata,
+      categories:fields.category?[{id:fields.category}]:[],sales_channels:[{id:channel}],
+      options:[{title:'Default',values:['Default']}],
+      variants:[{title:'Default',manage_inventory:false,options:{Default:'Default'},prices:fields.amount===null?[]:[{currency_code:'rub',amount:fields.amount}]}]
+    }]}});
+    productId=result[0]?.id??null;if(!productId)throw Error('Product identity unavailable');
+    await db.transaction(async trx=>{
+      const [gate]=await rows<{active:string}>(trx,'select active from floway_core.catalog_boundary where id=1 for update');
+      if(gate?.active!==pending.id)throw Error('Catalog boundary mismatch');
+      for(const [rank,id] of group.photos.entries())await trx.raw('insert into floway_core.product_asset(product_id,asset_id,rank) values(?,?,?)',[productId,id,rank]);
+      // Record the created native ID before the optional publish step, for offline reconciliation.
+      await trx.raw("update floway_core.audit set entity=? where id=? and result='pending'",[productId,pending.id]);
+    });
+    if(fields.visible)await updateProductsWorkflow(req.scope).run({input:{products:[{id:productId,status:'published',metadata:{...metadata,floway_visible:true}}]}});
+    const resultDraft=await db.transaction(async trx=>{
+      const locked=await lockDraft(trx,owner);
+      if(locked.revision!==current.revision)throw Error('Bulk draft changed during apply');
+      const groups=locked.draft.groups.filter(g=>g.id!==group.id);
+      const photos=locked.draft.photos.filter(id=>!group.photos.includes(id));
+      const saved=await save(trx,owner,{stage:groups.length?2:1,groups,photos});
+      await finishNativeMutation(trx,pending,200,productId);
+      return saved;
+    });
+    res.json({...resultDraft,productId});
+  }catch{
+    // Do not infer native rollback or automatically re-enter the workflow.
+    await finishNativeMutation(db,pending,500,productId);
+    res.status(500).json({message:'Bulk apply outcome uncertain; reconciliation required'});
+  }
 }

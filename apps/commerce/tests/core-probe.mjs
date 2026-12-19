@@ -717,7 +717,7 @@ try {
   }
 } finally {storefront.kill();}
 
-// A-02 increment: real two-worker private staging and CAS, no product writes.
+// A-02 increment: real two-worker private staging, CAS and explicit product creation.
 const bulkPath='/floway/staff/catalog/bulk';
 const blankBulk={stage:1,photos:[],groups:[]};
 const bulkEpoch=(await request(a,'/floway/staff/catalog/version',{token:staff})).data.version;
@@ -726,7 +726,7 @@ for(const worker of [a,b]){
  await request(worker,bulkPath,{token:reader,expected:[403]});
  await request(worker,bulkPath,{expected:[401,403]});
  await request(worker,bulkPath+'/upload',{method:'POST',token:reader,body:{revision:'0',data:placeholderBytes.toString('base64')},expected:[403]});
- await request(worker,bulkPath+'/apply',{method:'POST',token:staff,body:{},expected:[403,404]});
+ await request(worker,bulkPath+'/apply',{method:'POST',token:staff,body:{},expected:[400]});
 }
 let bulk=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:'0',data:placeholderBytes.toString('base64')},expected:[202]})).data;
 assert.equal(bulk.asset.id,placeholder.id);assert.equal(bulk.revision,'1');
@@ -745,8 +745,23 @@ const savedBulk=(await request(b,bulkPath,{token:staff})).data;
 assert.deepEqual(savedBulk.draft,grouped);
 assert.equal((await request(a,'/floway/staff/catalog/version',{token:staff})).data.version,bulkEpoch);
 assert.deepEqual((await request(a,staffGalleryPath,{token:staff})).data.ids,ordered);
-await request(a,bulkPath,{method:'POST',token:staff,body:{revision:savedBulk.revision,draft:{stage:1,photos:savedBulk.draft.photos,groups:[]}}});
-console.log('PASS A-02 owner-scoped durable bulk draft, duplicate upload, cross-worker CAS, foreign photo refusal and zero catalog mutation');
+const applyPayload={revision:savedBulk.revision,groupId:group.id,channel:channel.id};
+await request(a,bulkPath+'/apply',{method:'POST',token:reader,body:applyPayload,expected:[403]});
+await request(b,bulkPath+'/apply',{method:'POST',token:secondOwner,body:applyPayload,expected:[409]});
+const applied=await Promise.all([a,b].map(worker=>request(worker,bulkPath+'/apply',{method:'POST',token:staff,body:applyPayload,expected:[200,409]})));
+assert.deepEqual(applied.map(x=>x.status).sort(),[200,409]);
+const created=applied.find(x=>x.status===200).data;
+assert.deepEqual(created.draft,blankBulk);
+const nativeBulk=(await request(a,'/admin/products/'+created.productId,{token:staff})).data.product;
+assert.equal(nativeBulk.title,'Bulk CI');assert.equal(nativeBulk.status,'published');
+assert.deepEqual((await request(b,'/floway/staff/assets/product/'+created.productId,{token:staff})).data.ids,group.photos);
+await request(a,bulkPath+'/apply',{method:'POST',token:staff,body:applyPayload,expected:[409]});
+// Restore the same staged pool for separate browser proof.
+let reloaded=created;
+for(const bytes of [placeholderBytes,uploadBytes]){
+ reloaded=(await request(a,bulkPath+'/upload',{method:'POST',token:staff,body:{revision:reloaded.revision,data:bytes.toString('base64')},expected:[202]})).data;
+}
+console.log('PASS A-02 owner-scoped durable bulk draft, duplicate upload, cross-worker CAS, foreign photo refusal, zero pre-confirmation mutation, single publication and replay refusal');
 
 // A-01: actual owner/reader browser UI with Magic Link reauthentication,
 // live API writes and the same real private image worker, separate evidence.

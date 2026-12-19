@@ -31,9 +31,9 @@ test('draft accepts incomplete edits but rejects non-typed fields and injected m
  assert.equal(validBulkRevision('0'),true);assert.equal(validBulkRevision('12'),true);
  for(const v of [0,'01','-1','1.2','1000000000',null])assert.equal(validBulkRevision(v),false);
 });
-test('bulk draft is narrowly authorized; no apply endpoint or wildcard grant',()=>{
+test('bulk draft is narrowly authorized; apply is explicit; no wildcard grant',()=>{
  for(const role of ['owner','catalog_reader','settings_manager']){
-  for(const [method,path] of [['GET','/floway/staff/catalog/bulk'],['POST','/floway/staff/catalog/bulk'],['POST','/floway/staff/catalog/bulk/upload']])assert.equal(permitted(role,method,path),role==='owner');
-  for(const [method,path] of [['DELETE','/floway/staff/catalog/bulk'],['GET','/floway/staff/catalog/bulk/upload'],['POST','/floway/staff/catalog/bulk/apply'],['POST','/floway/staff/catalog/bulk/anything']])assert.equal(permitted(role,method,path),false);
+  for(const [method,path] of [['GET','/floway/staff/catalog/bulk'],['POST','/floway/staff/catalog/bulk'],['POST','/floway/staff/catalog/bulk/upload'],['POST','/floway/staff/catalog/bulk/apply']])assert.equal(permitted(role,method,path),role==='owner');
+  for(const [method,path] of [['DELETE','/floway/staff/catalog/bulk'],['GET','/floway/staff/catalog/bulk/upload'],['GET','/floway/staff/catalog/bulk/apply'],['POST','/floway/staff/catalog/bulk/anything']])assert.equal(permitted(role,method,path),false);
  }
 });

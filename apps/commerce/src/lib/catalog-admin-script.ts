@@ -712,6 +712,9 @@ async function bulkView(){
  if(pendingRequest||recoveredDraft||conflictDraft)throw Error('Сначала завершите восстановление редактора');
  resetView('products-bulk');header();
  const path=base+'/bulk';
+ const channelData=(await api('/admin/sales-channels?limit=100&fields=id,name')).data;
+ if(!Array.isArray(channelData.sales_channels)||channelData.count>100)throw Error('Каналы продаж недоступны');
+ let chosenChannel=channelData.sales_channels.length===1?channelData.sales_channels[0].id:'';
  let state=(await api(path)).data,selection=new Set(),selectedRows=new Set(),history=[],states=new Map(),files=[],panelOpen=true,tab='photos',size=104,sidebarWidth=30,saveQueue=Promise.resolve(),saveError=null;
  const host=el('section',undefined,'bulk-workspace');main.append(host);
  const status=el('p','','muted');main.append(status);
@@ -824,7 +827,25 @@ async function bulkView(){
      }
      body.append(tr);
    }
-   host.append(el('p','Только серверный черновик. Создание и публикация товаров будут доступны после реализации безопасного применения.','muted'));
+   const applyPanel=panel('Подтверждение');
+   const channel=field(applyPanel,'bulk-channel','Канал продаж','','select');opt(channel,'','Выберите канал');for(const c of channelData.sales_channels)opt(channel,c.id,c.name,c.id===chosenChannel);
+   channel.addEventListener('change',()=>{chosenChannel=channel.value});
+   applyPanel.append(el('p','Будут созданы товары из всех строк. Скрытые останутся черновиками. При ошибке оставшиеся строки сохранятся.','muted'));
+   applyPanel.append(button('Подтвердить и создать товары',async()=>{
+     if(!channel.value)throw Error('Выберите канал продаж');
+     if(!confirm('Создать '+state.draft.groups.length+' товаров? Видимые товары будут опубликованы.'))return;
+     let completed=0;const ids=state.draft.groups.map(g=>g.id);
+     try{
+       for(const id of ids){
+         const r=await api(path+'/apply','POST',{revision:state.revision,groupId:id,channel:channel.value});
+         state={revision:r.data.revision,draft:r.data.draft};completed++;report('Создано '+completed+' / '+ids.length);
+       }
+     }catch(e){
+       await recover();report('Подтверждено созданных: '+completed+'. '+e.message+'. Проверьте каталог перед повтором.');
+       throw e;
+     }
+     await statuses();render();report('Создано товаров: '+completed);
+   },'primary','bulk-apply'));host.append(applyPanel);
  }
  const c=await getCategories();categories=c.rows;await statuses();render();report('Сохранено на сервере');
 }
