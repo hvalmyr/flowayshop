@@ -25,7 +25,7 @@ export async function catalogSession(req:MedusaRequest,res:MedusaResponse){
   if(record?.role!=='owner'&&record?.role!=='catalog_reader'){res.status(403).json({message:'Forbidden'});return;}
   const id=actor(req);
   // The local browser may keep an encrypted catalog draft, not credentials.
-  // Only a completed MFA challenge for this actor can obtain its decryption key.
+  // Only a valid staff Magic Link session for this actor can obtain its decryption key.
   if(record.role==='owner'){
     const keys=catalogRecoveryKeys(id,process.env);
     if(!keys){res.status(503).json({message:'Recovery unavailable'});return;}

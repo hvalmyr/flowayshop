@@ -36,7 +36,7 @@ function header(){
  const label=document.getElementById('route-label');label.hidden=!role;label.textContent='Администрирование / '+(categorySection?'Категории':'Товары');
  menu(false);
  if(!role)return;
- append(account,el('span',owner()?'Владелец':'Только чтение','tag'),button('Выйти',async()=>{if(confirmLeave()){logout();say('Вы вышли из интерфейса.')}}));
+ append(account,el('span',owner()?'Владелец':'Только чтение','tag'),button('Выйти',async()=>{if(confirmLeave()){await api('/floway/staff-auth/logout','POST',{});logout();say('Вы вышли из аккаунта.')}}));
  const products=button('Товары',async()=>{if(confirmLeave())await productsView('',0,'')},'', 'nav-products');
  const cats=button('Категории',async()=>{if(confirmLeave())await categoriesView()},'', 'nav-categories');
  products.setAttribute('aria-current',view.startsWith('product')?'page':'false');cats.setAttribute('aria-current',categorySection?'page':'false');
@@ -53,7 +53,7 @@ async function api(path,method='GET',body,auth=token,headers={}){
  return {data,version:r.headers.get('x-floway-catalog-version')};
 }
 function version(v){if(typeof v!=='string'||!/^(0|[1-9][0-9]*)$/.test(v))throw Error('Версия каталога недоступна');return v}
-// A tab-local encrypted outbox survives reload and MFA reauthentication. The
+// A tab-local encrypted outbox survives reload and Magic Link reauthentication. The
 // only persisted bytes are ciphertext/IV; no auth token or credential is stored.
 const storageName=()=> 'floway.catalog.outbox.v1:'+actor;
 const encode=b=>btoa(Array.from(new Uint8Array(b),x=>String.fromCharCode(x)).join(''));
@@ -268,49 +268,31 @@ async function run(action){
  }finally{busy=false;main.inert=false;main.removeAttribute('aria-busy');disabled.forEach(b=>{if(b.isConnected)b.disabled=false})}
 }
 function loginView(){
- resetView('login');header();const p=panel('Вход сотрудника','narrow');p.append(el('p','Отдельная учётная запись сотрудника. Двухфакторная аутентификация обязательна.','muted'));
- const f=el('form'),email=field(f,'email','Email','','email',{required:true,autocomplete:'username'}),password=field(f,'password','Пароль','','password',{required:true,autocomplete:'current-password'});
- const actions=el('div',undefined,'actions');actions.append(submit('Войти','login-submit'));f.append(actions);p.append(f);
+ resetView('login');header();const p=panel('Вход сотрудника','narrow');p.append(el('p','Введите рабочий email, чтобы получить одноразовую ссылку для входа.','muted'));
+ const f=el('form'),email=field(f,'email','Email','','email',{required:true,autocomplete:'email'});
+ const actions=el('div',undefined,'actions');actions.append(submit('Получить ссылку','login-submit'));f.append(actions);p.append(f);
  formSubmit(f,async()=>{
-   let r;try{r=(await api('/auth/user/emailpass','POST',{email:email.value,password:password.value},'')).data}finally{password.value=''}
-   if(typeof r.token!=='string')throw Error('Вход не подтверждён');
-   token=r.token;
-   if(r.mfa_required&&r.mfa_challenge?.id){challengeView(r.mfa_challenge.id);return}
-   setupView();
+   try{await api('/floway/staff-auth/request','POST',{email:email.value},'')}
+   catch(e){if(e instanceof HttpError&&e.status===503){say('Отправка писем временно недоступна.',true);return}throw e}
+   say('Если для этого адреса есть доступ, на почту отправлена ссылка. Она действует 10 минут.');
  });
- p.append(button('Восстановление пароля',async()=>resetPasswordView(email.value)));
  main.append(p);
 }
-function resetPasswordView(initial){
- resetView('reset');const p=panel('Восстановление пароля','narrow'),f=el('form'),email=field(f,'reset-email','Email',initial,'email',{required:true});
- f.append(submit('Запросить ссылку','reset-submit'));p.append(f);
- formSubmit(f,async()=>{await api('/auth/user/emailpass/reset-password','POST',{identifier:email.value},'');say('Если доставка доступна, следуйте инструкции из письма.')});
- p.append(button('Назад',async()=>logout()));main.append(p);
-}
-function challengeView(id){
- resetView('challenge');const p=panel('Подтверждение входа','narrow'),f=el('form'),method=field(f,'mfa-method','Способ','','select');
- opt(method,'totp','Код приложения');opt(method,'recovery_code','Резервный код');
- const code=field(f,'mfa-code','Код','','password',{required:true,autocomplete:'one-time-code'});
- f.append(submit('Подтвердить','mfa-submit'));p.append(f);
- formSubmit(f,async()=>{let r;try{r=(await api('/auth/mfa/challenges/'+encodeURIComponent(id)+'/verify','POST',{method:method.value,code:code.value.trim()})).data}finally{code.value=''}
-   if(typeof r.token!=='string')throw Error('MFA не подтверждена');token=r.token;
-   const session=(await api(base+'/session')).data;role=session.role;if(role!=='owner'&&role!=='catalog_reader'){logout();throw Error('Доступ к каталогу запрещён')}
-   try{await loadPending(session)}catch(e){logout();throw e}await productsView('',0);
- });
- p.append(button('Отмена',async()=>logout()));main.append(p);
-}
-function setupView(){
- resetView('setup');const p=panel('Настройка MFA','narrow');p.append(el('p','Для новой учётной записи настройте TOTP в приложении-аутентификаторе. Уже настроенный аккаунт должен пройти новый вход.','muted'));
- p.append(button('Настроить TOTP',async()=>{
-   const r=(await api('/auth/mfa/factors','POST',{provider:'totp',label:'Floway catalog'})).data;
-   if(typeof r.secret!=='string'||!r.mfa_factor?.id)throw Error('Настройка недоступна');
-   p.replaceChildren(el('h2','Добавьте секрет в приложение'),el('pre',r.secret,'secret'));
-   const f=el('form'),code=field(f,'setup-code','Код приложения','','password',{required:true,autocomplete:'one-time-code'});
-   f.append(submit('Подтвердить настройку','setup-submit'));p.append(f);
-   formSubmit(f,async()=>{let result;try{result=(await api('/auth/mfa/factors/'+encodeURIComponent(r.mfa_factor.id)+'/verify','POST',{code:code.value.trim()})).data}finally{code.value=''}
-     token='';p.replaceChildren(el('h2','Сохраните резервные коды'),el('p','Коды показаны один раз. После сохранения войдите заново.'),el('pre',(result.recovery_codes||[]).join('\n'),'secret'),button('Я сохранил коды',async()=>logout()));
-   });
- }));p.append(button('Назад',async()=>logout()));main.append(p);
+function confirmLink(raw){
+ const previous=token;role='';actor='';recoveryKey=null;token='';
+ resetView('confirm-link');header();const p=panel('Подтвердите вход','narrow');
+ p.append(el('p','Нажмите кнопку, чтобы войти в панель сотрудника. Ссылка одноразовая.','muted'));
+ p.append(button('Войти',async()=>{
+   let result;try{result=(await api('/floway/staff-auth/consume','POST',{token:raw},previous)).data}
+   catch(e){if(e instanceof HttpError&&e.status===401){raw='';loginView();say('Ссылка недействительна или истекла. Запросите новую.',true);return}throw e}
+   raw='';if(typeof result.token!=='string')throw Error('Вход не подтверждён');token=result.token;
+   try{
+     const session=(await api(base+'/session')).data;role=session.role;
+     if(role!=='owner'&&role!=='catalog_reader')throw Error('Доступ к каталогу запрещён');
+     await loadPending(session);await productsView('',0);
+   }catch(e){try{await api('/floway/staff-auth/logout','POST',{})}finally{logout()}throw e}
+ },'primary','magic-confirm'));
+ p.append(button('Отмена',async()=>{raw='';loginView()}));main.append(p);
 }
 async function getCategories(){
  let rows=[],v=null,count=null;
@@ -707,6 +689,16 @@ function initMenu(){
    }
  });
 }
-if(typeof window!=='undefined')initMenu();
-loginView();
+function handleMagicFragment(){
+ if(!location.hash.startsWith('#staff-link='))return false;
+ const raw=location.hash.slice('#staff-link='.length);
+ history.replaceState(null,'',location.pathname+location.search);
+ if(/^[A-Za-z0-9_-]{43}$/.test(raw))confirmLink(raw);
+ else {loginView();say('Ссылка недействительна. Запросите новую.',true)}
+ return true;
+}
+if(typeof window!=='undefined'){
+ initMenu();window.addEventListener('hashchange',()=>{if(!busy&&!role)handleMagicFragment()});
+ if(!handleMagicFragment())loginView();
+}
 `;

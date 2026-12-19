@@ -131,3 +131,11 @@ test('Swiss Winter list formats exact RUB, distinguishes effective visibility an
  run("role='catalog_reader';calls=[]");await assert.rejects(run("setListVisibility(fixture,'',0)"),/Только чтение/);assert.equal(run('calls.length'),0);
  assert.match(ADMIN_CSS,/#2A3125/);assert.match(ADMIN_CSS,/#E2C6D6/);assert.match(ADMIN_HTML,/id="sidebar"/);
 });
+
+test('staff login is email-only, fragment is removed before explicit exchange',()=>{
+  assert.match(ADMIN_JS,/\/floway\/staff-auth\/request/);
+  assert.match(ADMIN_JS,/\/floway\/staff-auth\/consume/);
+  assert.match(ADMIN_JS,/history\.replaceState/);
+  assert.match(ADMIN_JS,/magic-confirm/);
+  assert.doesNotMatch(ADMIN_JS,/\/auth\/mfa|\/auth\/user\/emailpass|current-password/);
+});

@@ -5,3 +5,6 @@ Staff: sign in → role-scoped orders/catalog → single or bulk photo upload an
 Recovery: empty, loading, unauthorized, stale edit conflict, offline, retryable upload/payment, expired quote and refund exceptions have specific message/action; accessibility focus on error summary.
 
 Catalog: primary 2:3 photo, cursor-position preview with reset on exit, swipe on touch, keyboard alternative; detailed gallery and zoom on product page. Separate delivery/payment and contacts pages. Initial New Year category active only.
+
+
+Staff: work email → neutral confirmation → one-time link in email → explicit confirmation → role-limited admin; logout revokes server-side; expired link requires a new request. No staff passwords, MFA or self-registration. Fixture-only mail at this milestone.

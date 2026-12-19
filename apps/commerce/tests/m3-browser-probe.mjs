@@ -8,7 +8,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import sharp from 'sharp';
 import pg from 'pg';
-import {totp} from './staff-mfa-helper.mjs';
+import {freshStaffMail} from './staff-magic-helper.mjs';
 assert.equal(process.env.CI,'true');assert.equal(process.env.PAYMENT_MODE,'disabled');
 const chrome=['google-chrome','chromium','chromium-browser'].find(name=>spawnSync('which',[name],{stdio:'ignore'}).status===0);
 assert.ok(chrome,'Runner Chromium is required');
@@ -18,15 +18,13 @@ const browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-u
 let ws,startError,passMessage;
 browser.once('error',error=>{startError=error});
 const origin='http://127.0.0.1:9000',title='Админ CI '+randomUUID().slice(0,8),catName='Категория '+title,childName='Подкатегория '+title;
-const password=process.env.FLOWAY_TEST_PASSWORD,ownerCode=process.env.FLOWAY_M3_OWNER_CODE,readerCode=process.env.FLOWAY_M3_READER_CODE,ownerCodes=JSON.parse(process.env.FLOWAY_M3_OWNER_CODES),otherCode=process.env.FLOWAY_M3_OTHER_CODE,otherCodes=JSON.parse(process.env.FLOWAY_M3_OTHER_CODES||'[]');
-const draftEmail='stale-owner@example.invalid',draftCodes=JSON.parse(process.env.FLOWAY_M3_DRAFT_CODES||'[]');
-let draftPassword=process.env.FLOWAY_M3_DRAFT_PASSWORD;
+const draftEmail='stale-owner@example.invalid';
 const recoveryFixture=process.env.FLOWAY_M3_RECOVERY?JSON.parse(process.env.FLOWAY_M3_RECOVERY):null;
 const testToken=process.env.FLOWAY_M3_TEST_TOKEN,otherToken=process.env.FLOWAY_M3_OTHER_TOKEN;
 const db=new pg.Client({connectionString:process.env.DATABASE_URL});let dbConnected=false;
 const channel=process.env.FLOWAY_M3_CHANNEL,key=process.env.FLOWAY_M3_STORE_KEY,region=process.env.FLOWAY_M3_REGION;
 try{
- assert.ok(password&&ownerCode&&readerCode&&channel&&key&&region&&otherCode&&testToken&&otherToken);await db.connect();dbConnected=true;
+ assert.ok(channel&&key&&region&&testToken&&otherToken);await db.connect();dbConnected=true;
  let port;
  const deadline=Date.now()+30000;
  while(Date.now()<deadline){
@@ -58,7 +56,7 @@ try{
        // fulfilling responses, or injecting tokens. Never print the credential.
        if(m.params.responseStatusCode===undefined){
          const bearer=Object.entries(req.headers).find(([k])=>k.toLowerCase()==='authorization')?.[1];
-         assert.ok(bearer?.startsWith('Bearer '),'Browser sent real MFA bearer');
+         assert.ok(bearer?.startsWith('Bearer '),'Browser sent real Magic Link bearer');
          if(observedBearer)assert.ok(bearer===observedBearer,'Same browser credential');
          else observedBearer=bearer;
        }else observedStatus=m.params.responseStatusCode;
@@ -219,27 +217,19 @@ try{
    }finally{await click(selector)}
    await categoryGeometry();
  }
- let lastTotpStep=-1;
- async function signIn(email,code,credential=password){
-   // Reload/re-authentication scenarios must respect the real five-logins
-   // per minute actor limit. Read (never modify) persisted rate buckets and
-   // wait for their actual expiry; no bypass or relaxed production settings.
+ async function signIn(email){
    const digest=v=>createHash('sha256').update(v).digest('hex');
-   const {rows:[bucket]}=await db.query("select coalesce(max(ceil(extract(epoch from (window_start+interval '1 minute'-clock_timestamp()))*1000)),0)::int as delay from floway_core.rate_bucket where (bucket=$1 and count>=5) or (bucket=$2 and count>=120)",[digest('staff-login:'+email),digest('staff-login:global')]);
-   if(bucket.delay>0){assert.ok(bucket.delay<=60000,'Bounded native login wait');console.log('Respect native staff-login rate-limit window before browser reauthentication');await sleep(bucket.delay+350)}
-   let method='recovery_code';
-   const totpSecret=email==='staff@example.invalid'?process.env.FLOWAY_M3_OWNER_TOTP:email===draftEmail?process.env.FLOWAY_M3_DRAFT_TOTP:null;
-   if(!code&&totpSecret){
-     method='totp';
-     // Reserve final recovery codes for the restart; use a fresh genuine TOTP
-     // only if the installed Medusa generated fewer codes than the scenarios.
-     const delay=30000-Date.now()%30000;
-     if(Math.floor(Date.now()/30000)===lastTotpStep||delay<5000)await sleep(delay+1000);
-     lastTotpStep=Math.floor(Date.now()/30000);code=totp(totpSecret);
-   }
-   assert.ok(code,'Unused synthetic recovery code required');
-   await fill('#email',email);await fill('#password',credential);await click('#login-submit');
-   await waitFor('!!document.querySelector("#mfa-code")');await fill('#mfa-method',method);await fill('#mfa-code',code);await click('#mfa-submit');
+   const {rows:[bucket]}=await db.query("select coalesce(max(ceil(extract(epoch from (window_start+interval '1 minute'-clock_timestamp()))*1000)),0)::int as delay from floway_core.rate_bucket where (bucket=$1 and count>=5) or (bucket=$2 and count>=120)",[digest('staff-link:'+email),digest('staff-link:global')]);
+   if(bucket.delay>0){assert.ok(bucket.delay<=60000);await sleep(bucket.delay+350)}
+   const before=new Set(await readdir(process.env.FLOWAY_TEST_MAIL_DIR));
+   await fill('#email',email);await click('#login-submit');await waitIdle();
+   const mail=await freshStaffMail(email,before);
+   assert.equal(await evaluate('!!document.querySelector("#password")'),false);
+   assert.ok(mail.link.startsWith(origin+'/floway/catalog-admin#staff-link='));
+   await send('Page.navigate',{url:mail.link});
+   await waitFor('!!document.querySelector("#magic-confirm")');
+   assert.equal(await evaluate('location.hash'),'');
+   await click('#magic-confirm');
    await waitFor('!!document.querySelector("#nav-products") && document.querySelector("h1")?.textContent==="Товары"');await waitIdle();
  }
  async function byText(selector,text){const expr='[...document.querySelectorAll('+JSON.stringify(selector)+')].find(n=>n.textContent==='+JSON.stringify(text)+')';await waitFor('!!('+expr+')');await evaluate('('+expr+').click()')}
@@ -251,9 +241,8 @@ try{
    assert.equal(r.status,status);return r.json();
  }
  async function native(path,{method='GET',body,token=testToken,headers={},status=200,base='http://127.0.0.1:9001'}={}){
-   const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+   const r=await fetch(base+path,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'content-type':'application/json',origin}),...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    assert.equal(r.status,status,path);
-   if(path==='/auth/user/emailpass/reset-password'||path==='/auth/user/emailpass/update'){await r.arrayBuffer();return null}
    return r.json();
  }
  async function otherWrite(path,body){const {version}=await native('/floway/staff/catalog/version',{token:otherToken});return native(path,{method:'POST',body,token:otherToken,headers:{'x-floway-catalog-version':version,'x-floway-request-key':randomUUID()}})}
@@ -266,14 +255,14 @@ try{
  async function lost(){await waitFor('!!document.querySelector("#retry-operation")');await waitIdle();assert.ok(captured);assert.equal(captured.status,200);return captured}
  async function replayNative(record,result){const r=await native(record.path,{method:'POST',body:record.body,headers:{'x-floway-catalog-version':record.version,'x-floway-request-key':record.key},status:409});assert.equal(r.result,result);return r}
  async function reloadAsOwner(){
-   const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
+   const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');await signIn('staff@example.invalid');
  }
  async function resumeDraft(){await click('#resume-draft');await waitFor('!!document.querySelector("#conflict-panel")');await waitIdle()}
  // Targeted residual scenarios use the already-enrolled disposable stale
- // owner (distinct from the main browser owner). Actual password reset
+ // owner (distinct from the main browser owner). Actual session logout
  // revokes only this actor, so the existing main-owner replay/restart tests
  // retain their original credentials and evidence.
- async function signInDraft(){await signIn(draftEmail,draftCodes.shift(),draftPassword)}
+ async function signInDraft(){await signIn(draftEmail)}
  async function reloadDraftOwner(){
    const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');
    await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');await signInDraft();
@@ -289,19 +278,7 @@ try{
      const session=await native('/floway/staff/catalog/session',{base,token});
      assert.equal(session.role,'owner');assert.ok(session.recoveryKey);
    }
-   const mail=process.env.FLOWAY_TEST_MAIL_DIR,before=new Set(await readdir(mail));
-   await native('/auth/user/emailpass/reset-password',{method:'POST',token:'',body:{identifier:draftEmail},status:201});
-   let reset;
-   for(let i=0;i<30&&!reset;i++){
-     for(const file of await readdir(mail)){
-       if(before.has(file)||!file.startsWith('staff-reset-'))continue;
-       const value=JSON.parse(await readFile(join(mail,file),'utf8'));if(value.staffEmail===draftEmail)reset=value.resetToken;
-     }
-     if(!reset)await sleep(500);
-   }
-   assert.ok(reset,'New native reset delivered to disposable actor');await sleep(1100);
-   draftPassword=randomUUID()+randomUUID();
-   await native('/auth/user/emailpass/update',{method:'POST',token:reset,body:{password:draftPassword}});
+   await native('/floway/staff-auth/logout',{method:'POST',token,body:{}});
    for(const base of [origin,'http://127.0.0.1:9001'])await native('/floway/staff/catalog/session',{base,token,status:401});
    // The next actual browser read sends the same authenticated JWT, not a
    // substituted bearer. The real server now rejects it.
@@ -309,10 +286,6 @@ try{
    await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');
    assert.equal(observedStatus,401,'Native browser response revoked formerly valid JWT');
    await stopObserve();observedBearer=null;
-   // Native staffBoundary rejects iat <= credential-update epoch seconds.
-   // As in the existing native password-reset probe, wait across that real
-   // timestamp boundary before issuing the next genuine MFA session.
-   await sleep(1100);
    await signInDraft();await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
  }
  async function categoryFields(expected){
@@ -410,11 +383,11 @@ try{
      // Search/list refresh and a different editor must not overwrite this proposal.
      await search('Not matching '+title);await click('#refresh-products');await waitIdle();await click('#new-product');await waitIdle();
      assert.equal(await evaluate('!!document.querySelector("#resume-draft")'),true);await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
-     // A real HTTP 401 on the next read, followed by another actor and original MFA.
+     // A real HTTP 401 on the next read, followed by another actor and original Magic Link.
      invalidRead=true;await send('Fetch.enable',{patterns:[{urlPattern:origin+'/admin/products?*',requestStage:'Request'}]});
      await click('#nav-products');await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');await send('Fetch.disable');
-     await signIn('second-owner@example.invalid',otherCode);assert.equal(await evaluate('!document.querySelector("#resume-draft")'),true);
-     await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
+     await signIn('second-owner@example.invalid');assert.equal(await evaluate('!document.querySelector("#resume-draft")'),true);
+     await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid');
      await resumeDraft();await click('#apply-conflict');await notice('Изменения перенесены');
      assert.equal(await evaluate('document.querySelector("#category-name").value'),catName);await screenshot('draft-relogin-1440');
      assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',[catName])).rows[0].n,0);
@@ -424,9 +397,9 @@ try{
  await viewport(390);await send('Page.navigate',{url:origin+'/floway/catalog-admin'});await waitFor('!!document.querySelector("#email")');await screenshot('login-390');
  if(recoveryFixture){
    // Reopen the encrypted browser outbox saved by the earlier real Chromium
-   // session; it contains no token, MFA secret or plaintext draft.
+   // session; it contains no token, Magic Link secret or plaintext draft.
    await evaluate('(()=>{for(const [k,v] of Object.entries('+JSON.stringify(recoveryFixture.envelope)+'))sessionStorage.setItem(k,v);return true})()');
-   await signIn('staff@example.invalid',ownerCode);await waitFor('!!document.querySelector("#retry-operation")');
+   await signIn('staff@example.invalid');await waitFor('!!document.querySelector("#retry-operation")');
    const migrated=await evaluate('Object.fromEntries(Object.entries(sessionStorage))');
    const envelopeKey=Object.keys(recoveryFixture.envelope).find(k=>k.startsWith('floway.catalog.outbox.v1:'));
    assert.ok(envelopeKey&&migrated[envelopeKey]!==recoveryFixture.envelope[envelopeKey],'Old encrypted envelope rewrapped after recovery-secret rotation');
@@ -445,7 +418,7 @@ try{
    assert.equal((await db.query('select count(*)::int as n from product_category where name=$1 and deleted_at is null',['After reconciliation '+title])).rows[0].n,1);
    passMessage='PASS Chromium reconciled receipt, no replay, subsequent valid mutation';
  }else{
- await signIn('staff@example.invalid',ownerCode);await allWidths('products');
+ await signIn('staff@example.invalid');await allWidths('products');
  // Final Swiss Winter design: actual table, palette, grid, and mobile menu.
  assert.deepEqual(await evaluate('[...document.querySelectorAll(".list th")].map(n=>n.textContent)'),['Фотография','Название','Категория','Цена','Видимость','Действия']);
  assert.deepEqual(await evaluate('[...document.querySelectorAll("#nav button")].map(n=>[n.textContent,n.disabled])'),[['Заказы',true],['Товары',false],['Категории',false],['Покупатели',true],['Оформление',true],['Настройки',true]]);
@@ -574,10 +547,10 @@ try{
  // Recovery request reaches the actual server with an invalid session, not a
  // mocked 401. The encrypted outbox survives logout, actor change and reload.
  invalidReceipt=true;await click('#retry-operation');await waitFor('!!document.querySelector("#email")');await notice('Сессия истекла');await send('Fetch.disable');
- const envelope=await evaluate('JSON.stringify(sessionStorage)');assert.ok(envelope.includes('ciphertext'));assert.ok(!envelope.includes(productLoss.body.handle)&&!envelope.includes(password)&&!envelope.includes(testToken));
- await signIn('second-owner@example.invalid',otherCodes.shift());assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal(await countProduct(),1);
+ const envelope=await evaluate('JSON.stringify(sessionStorage)');assert.ok(envelope.includes('ciphertext'));assert.ok(!envelope.includes(productLoss.body.handle)&&!envelope.includes(testToken));
+ await signIn('second-owner@example.invalid');assert.equal(await evaluate('!document.querySelector("#retry-operation")'),true);assert.equal(await countProduct(),1);
  await click('#account button');await waitFor('!!document.querySelector("#email")');const oldOrigin=await evaluate('performance.timeOrigin');await send('Page.reload');await waitFor('performance.timeOrigin!=='+oldOrigin+'&&!!document.querySelector("#email")');
- await signIn('staff@example.invalid',ownerCodes.shift());await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
+ await signIn('staff@example.invalid');await waitFor('!!document.querySelector("#retry-operation")');await click('#retry-operation');await notice('Операция уже выполнена');assert.equal(await countProduct(),1);assert.equal((await replayNative(productLoss,'success')).entity,productEntity);await screenshot('recovery-success-1440');
  await waitFor('!!document.querySelector("#publish-product")');await allWidths('product-draft');
  assert.equal(await evaluate('document.querySelector(".editor-card").getBoundingClientRect().right<=document.querySelector("#gallery-panel").getBoundingClientRect().left'),true,'Desktop gallery to the right');
  await viewport(390);
@@ -649,8 +622,8 @@ try{
  await search(title);const duplicate=await productId(title+' — копия');assert.notEqual(duplicate,source);await store(duplicate,404);await openProduct(title);
  await click('#toggle-product');await notice('Видимость изменена');await store(source,404);
  await click('#nav-categories');await waitIdle();await byText('[data-category-id]',catName);await waitFor('!!document.querySelector("#remove-category")');await click('#remove-category');await notice('Конфликт');await screenshot('category-reference-refused-1440');
- // Real reader MFA, no editable fields or mutation controls, previews still work.
- await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('reader@example.invalid',readerCode);
+ // Real reader Magic Link, no editable fields or mutation controls, previews still work.
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('reader@example.invalid');
  assert.equal(await evaluate('!document.querySelector("#new-product")'),true);
  await search(title);assert.equal(await evaluate('[...document.querySelectorAll("[data-visibility-product]")].every(n=>n.disabled)'),true);await openProduct(title);
  assert.equal(await evaluate('document.querySelector("#product-title").disabled&&!document.querySelector("#save-product")&&!document.querySelector("#duplicate-product")&&!document.querySelector("#save-gallery")'),true);
@@ -663,10 +636,10 @@ try{
  const parentA=(await otherWrite('/admin/product-categories',{name:'Residual parent A '+title,handle:'residual-'+randomUUID(),is_active:false})).product_category.id;
  const parentB=(await otherWrite('/admin/product-categories',{name:'Residual parent B '+title,handle:'residual-'+randomUUID(),is_active:false})).product_category.id;
  for(const kind of ['create','edit'])for(const disposition of ['save','discard'])await laterCategoryEdits(kind,disposition,parentA,parentB);
- console.log('PASS real Chromium recovered category create/edit later field changes, reload, native credential revocation 401, explicit save/discard, DB and independent edits');
+ console.log('PASS real Chromium recovered category create/edit later field changes, reload, native session revocation 401, explicit save/discard, DB and independent edits');
  console.log('PASS Swiss Winter A-01: six-column list, grid, native category filter, mobile menu, collapse, category and product switches, rejected publication, real private thumbnail, gallery preview/drag and keyboard ordering');
  assert.ok(dialogs>=4,'Deliberate publish/remove confirmations');
- await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid',ownerCodes.shift());
+ await click('#account button');await waitFor('!!document.querySelector("#email")');await signIn('staff@example.invalid');
  await click('#new-product');await waitFor('!!document.querySelector("#product-title")');await waitIdle();await fill('#product-title','Native duplicate handle '+title);await fill('#product-channel',channel);
  assert.ok(process.env.FLOWAY_M3_DUP_HANDLE);forceDuplicate=true;
  // Simulate the extremely rare generated handle collision, not a tampered
@@ -682,7 +655,7 @@ try{
  await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'browser-recovery-ci.json'),JSON.stringify({envelope:uncertainEnvelope,record:uncertain}),{mode:0o600,flag:'wx'});
  assert.deepEqual(errors,[]);
  const files=(await readdir(out)).filter(n=>n.endsWith('.png'));assert.ok(files.length>=25,'Complete M3 visual evidence');
- passMessage='PASS A-01 Chromium owner/reader MFA, category CRUD and reference refusal, draft/publish, actual upload/order/preview, edit price, duplicate/hidden, read retry, keyboard and four responsive widths; '+files.length+' PNG';
+ passMessage='PASS A-01 Chromium owner/reader Magic Link, category CRUD and reference refusal, draft/publish, actual upload/order/preview, edit price, duplicate/hidden, read retry, keyboard and four responsive widths; '+files.length+' PNG';
  }
 }finally{
  // Close the DevTools transport and terminate the complete detached process

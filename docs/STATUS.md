@@ -1,5 +1,8 @@
 # Status
 
+## Current — staff Magic Link auth delta (2026-12-19)
+Owner authorized replacing staff password/TOTP with email-only Magic Link in PR #4 admin/m3. Schema v7, staff request/consume/logout, separate issued-session digest and native JWT actor/identity/role checks; no changes to buyer flow, Swiss Winter styles, native catalog policy or frozen storefront. Targeted F-05/A-01 review required; no inherited CI PASS or new accepted progress. Existing M1 approval historical. Real email transport not configured; private CI spool only. No merge, A-02/A-04 or production. Exact candidate CI and browser artifacts pending.
+
 ## Swiss Winter final targeted MEDIUM-SW-01 remediation — 2026-12-19
 Independent [REJECT 6418978037](https://github.com/hvalmyr/flowayshop/pull/4#pullrequestreview-6418978037) on `e5adbd7f4c63131b819322ca5a6d9e65bd6c7b7a` (tree `2d486d0900c80c1fb3fd1eb0340c061908454f61`): 0 CRITICAL / 0 HIGH / 1 MEDIUM / 0 LOW. LOW-SW-02 independently CLOSED; prior HIGH-01, MEDIUM-01, MEDIUM-02-A, MEDIUM-03, MEDIUM-04-A and LOW-01 remain closed per review, not inherited CI results. A-01 PARTIAL, Draft PR #4, 11/26 P0 implemented, 6/26 accepted; both owner visual gates open.
 - Root cause: at 320px the root title competes with the tree toggle for a narrow first track; emergency word breaking and a seed-specific test predicate allowed false negatives. The category name cell stacks its existing toggle and full-width title only at <=360px; toggle and title minimum width 44px, existing minimum height 44px. Other category breakpoints, rank editor, status, child indentation, controls, palette and emergency wrapping for arbitrary long words stay in place. No page-wide or product layout changes.

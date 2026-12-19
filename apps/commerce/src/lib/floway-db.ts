@@ -19,7 +19,7 @@ export async function migrateFloway(db: Database) {
     await trx.raw("create schema if not exists floway_core");
     await trx.raw("create table if not exists floway_core.schema_version (version integer primary key)");
     const versions = await rows<{version:number}>(trx,"select version from floway_core.schema_version order by version");
-    if (versions.some((v,i)=>v.version!==i+1||v.version>6)) throw new Error('Unsupported Floway schema version');
+    if (versions.some((v,i)=>v.version!==i+1||v.version>7)) throw new Error('Unsupported Floway schema version');
     if (!versions.length) await trx.raw(`
       create table floway_core.account (
         id uuid primary key, email text not null unique, name text not null, phone text not null,
@@ -98,6 +98,19 @@ export async function migrateFloway(db: Database) {
     if(versions.length<6)await trx.raw(`
       create unique index catalog_request_once on floway_core.audit(actor,(change->>'requestKey')) where change->>'requestKey' is not null;
       insert into floway_core.schema_version(version) values(6);
+    `);
+    if(versions.length<7)await trx.raw(`
+      create table floway_core.staff_magic_link (
+        digest text primary key, actor_id text not null references floway_core.staff_role(actor_id),
+        email text not null, expires_at timestamptz not null, consumed_at timestamptz
+      );
+      create index staff_magic_link_expiry on floway_core.staff_magic_link(expires_at);
+      create table floway_core.staff_session (
+        digest text primary key, actor_id text not null references floway_core.staff_role(actor_id),
+        email text not null, auth_identity_id text not null, expires_at timestamptz not null, revoked_at timestamptz
+      );
+      create index staff_session_actor on floway_core.staff_session(actor_id);
+      insert into floway_core.schema_version(version) values(7);
     `);
   });
 }

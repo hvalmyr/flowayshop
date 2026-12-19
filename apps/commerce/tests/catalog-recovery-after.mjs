@@ -27,5 +27,5 @@ assert.equal(after.status,200);
 console.log('PASS restarted two-worker HTTP catalog and valid write after audited recovery');
 
 const browser=JSON.parse(await readFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'browser-recovery-ci.json'),'utf8'));
-const child=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_RECOVERY:JSON.stringify(browser),FLOWAY_M3_OWNER_CODE:f.browser.ownerCode,FLOWAY_M3_OWNER_CODES:JSON.stringify(f.browser.ownerCodes),FLOWAY_M3_OTHER_CODE:f.browser.otherCode,FLOWAY_M3_READER_CODE:f.browser.readerCode,FLOWAY_M3_CHANNEL:f.browser.channel,FLOWAY_M3_REGION:f.browser.region,FLOWAY_M3_STORE_KEY:f.key,FLOWAY_M3_TEST_TOKEN:f.token,FLOWAY_M3_OTHER_TOKEN:f.browser.otherToken},stdio:'inherit',timeout:180000});
+const child=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_RECOVERY:JSON.stringify(browser),FLOWAY_M3_CHANNEL:f.browser.channel,FLOWAY_M3_REGION:f.browser.region,FLOWAY_M3_STORE_KEY:f.key,FLOWAY_M3_TEST_TOKEN:f.token,FLOWAY_M3_OTHER_TOKEN:f.browser.otherToken},stdio:'inherit',timeout:180000});
 assert.equal(await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)}),0,'Browser reconciled recovery');

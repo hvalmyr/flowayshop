@@ -1,5 +1,4 @@
-import type {IAuthModuleService} from '@medusajs/framework/types';
-import {Modules,ContainerRegistrationKeys} from '@medusajs/framework/utils';
+import {ContainerRegistrationKeys} from '@medusajs/framework/utils';
 import type { AuthenticatedMedusaRequest,MedusaRequest,MedusaResponse,MedusaNextFunction } from '@medusajs/framework/http';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {beginNativeMutation,finishNativeMutation,proveAvailable,startCatalogRead,catalogReadCurrent,previousCatalogRequest} from './catalog-boundary';
@@ -10,9 +9,9 @@ import {validateProductDetailsWrite} from './product-details-write';
 import {validateCatalogPublication} from './catalog-publication';
 import {categoryParentAllowed} from './category-structure';
 import type {CategoryLink} from './category-structure';
-import { flowayDb,rows } from './floway-db';
+import { flowayDb } from './floway-db';
 import { permitted } from './staff-policy';
-import type { StaffRole } from './staff-policy';
+import {currentStaff,staffBearer,staffProvider} from './staff-magic';
 import { isSettingKey,parseSetting,readSetting,writeSetting } from './core-settings';
 import type { SettingKey } from './core-settings';
 
@@ -21,24 +20,12 @@ export async function staffBoundary(req:MedusaRequest,res:MedusaResponse,next:Me
   res.setHeader('Cache-Control','no-store');
   const auth=(req as AuthenticatedMedusaRequest).auth_context;
   if(!auth||auth.actor_type!=='user'||!auth.actor_id){res.status(401).json({message:'Unauthorized'});return;}
-  // No CI bypass: require current enrollment and a completed native challenge.
-  if(!auth.mfa_enabled||!auth.mfa_challenge_completed_at||auth.auth_provider!=='emailpass'){
-    res.status(403).json({message:'MFA required'});return;
-  }
-  const service=req.scope.resolve<IAuthModuleService>(Modules.AUTH);
-  const identity=await service.retrieveAuthIdentity(auth.auth_identity_id);
-  if(identity.app_metadata?.user_id!==auth.actor_id){res.status(401).json({message:'Unauthorized'});return;}
-  const factors=await service.listAuthMfa({auth_identity_id:auth.auth_identity_id,status:'enabled'},{select:['id']});
-  if(!factors.length){res.status(403).json({message:'MFA required'});return;}
-  const [provider]=await service.listProviderIdentities({auth_identity_id:auth.auth_identity_id,provider:'emailpass'},{take:1});
-  if(!provider){res.status(401).json({message:'Unauthorized'});return;}
-  const updated=await service.getCredentialsUpdatedAt('emailpass',provider);
-  if(updated&&(typeof auth.iat!=='number'||auth.iat<=Math.floor(new Date(updated).getTime()/1000))){
-    res.status(401).json({message:'Credentials changed'});return;
-  }
-  const [assignment]=await rows<{role:StaffRole}>(flowayDb(req.scope),'select role from floway_core.staff_role where actor_id=? and active=true',[auth.actor_id]);
+  const token=staffBearer(req.headers.authorization);
+  if(!token||auth.auth_provider!==staffProvider){res.status(401).json({message:'Unauthorized'});return;}
+  const role=await currentStaff(req.scope,token,auth.actor_id,auth.auth_identity_id);
+  if(!role){res.status(401).json({message:'Unauthorized'});return;}
   const path=pathOf(req);
-  if(!assignment||!permitted(assignment.role,req.method,path)){res.status(403).json({message:'Forbidden'});return;}
+  if(!permitted(role,req.method,path)){res.status(403).json({message:'Forbidden'});return;}
   // Do not issue secret admin API keys in M1.
   if(req.method==='POST'&&path==='/admin/api-keys'){
     const body=req.body as Record<string,unknown>|undefined;

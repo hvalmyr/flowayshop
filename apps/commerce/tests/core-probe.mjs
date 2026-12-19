@@ -7,7 +7,7 @@ import pg from 'pg';
 import {S3Client,ListObjectsV2Command,GetObjectCommand} from '@aws-sdk/client-s3';
 import {writeFile,readFile,unlink,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {enroll} from './staff-mfa-helper.mjs';
+import {signInStaff,requestStaffMail} from './staff-magic-helper.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { minorToRub, rubToMinor } from '../src/lib/rub.ts';
 assert.equal(process.env.CI, 'true', 'Fixture must run only in disposable CI');
@@ -31,7 +31,7 @@ async function request(base, path, { method = 'GET', body, token, key, version, 
   const response = await fetch(base + path, {
     method, redirect: 'error', signal: AbortSignal.timeout(45000),
     headers: {
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(body === undefined ? {} : { 'content-type': 'application/json', origin: 'http://127.0.0.1:9000' }),
       ...(token ? { authorization: 'Bearer ' + token } : {}),
       ...(key ? { 'x-publishable-api-key': key } : {}),
       ...(version==null?{}:{'x-floway-catalog-version':version}),
@@ -43,9 +43,9 @@ async function request(base, path, { method = 'GET', body, token, key, version, 
   const data = await response.json().catch(() => null);
   return { status: response.status, data, version:response.headers.get('x-floway-catalog-version') };
 }
-const staffEnrollment=await enroll(request,a,email,password),readerEnrollment=await enroll(request,a,'reader@example.invalid',password);
+const staffEnrollment=await signInStaff(request,a,email),readerEnrollment=await signInStaff(request,a,'reader@example.invalid');
 const staff=staffEnrollment.token,reader=readerEnrollment.token;
-console.log('PASS native staff TOTP enrollment and challenge, no MFA bypass');
+console.log('PASS staff magic-link login and native authorization');
 await request(a,'/admin/products',{token:reader});
 await request(a,'/admin/products',{method:'POST',token:reader,body:{title:'Forbidden'},expected:[403]});
 await request(a,'/admin/users',{token:reader,expected:[403]});
@@ -379,30 +379,17 @@ await request(b,'/floway/images/'+upload.id,{expected:[404]});
 await admin('/admin/product-categories/'+root.id,{is_active:true});
 // Complete A-01 security matrix, using independent real staff identities and
 // actual unlinked/linked ready assets. Every denied request is non-mutating.
-const secondEnrollment=await enroll(request,b,'second-owner@example.invalid',password);
+const secondEnrollment=await signInStaff(request,b,'second-owner@example.invalid');
 const secondOwner=secondEnrollment.token;
-const matrixSettings=(await enroll(request,a,'settings-matrix@example.invalid',password)).token;
-const staleEmail='stale-owner@example.invalid',staleEnrollment=await enroll(request,a,staleEmail,password),staleToken=staleEnrollment.token;
+const matrixSettings=(await signInStaff(request,a,'settings-matrix@example.invalid')).token;
+const staleEmail='stale-owner@example.invalid',staleEnrollment=await signInStaff(request,a,staleEmail),staleToken=staleEnrollment.token;
 const staleSession=(await request(a,'/floway/staff/catalog/session',{token:staleToken})).data;
 assert.equal(staleSession.role,'owner');assert.ok(staleSession.recoveryKey);
 await request(b,'/admin/products/'+product.id,{token:staleToken});
-await request(a,'/auth/user/emailpass/reset-password',{method:'POST',body:{identifier:staleEmail},expected:[201]});
-let resetToken;
-for(let i=0;i<30&&!resetToken;i++){
-  for(const file of await readdir(process.env.FLOWAY_TEST_MAIL_DIR)){
-    if(!file.startsWith('staff-reset-'))continue;
-    const value=JSON.parse(await readFile(join(process.env.FLOWAY_TEST_MAIL_DIR,file),'utf8'));
-    if(value.staffEmail===staleEmail)resetToken=value.resetToken;
-  }
-  if(!resetToken)await sleep(500);
-}
-assert.ok(resetToken,'Synthetic stale-owner reset delivered');await sleep(1100);
-const stalePassword=randomBytes(32).toString('hex');
-await request(b,'/auth/user/emailpass/update',{method:'POST',token:resetToken,body:{password:stalePassword}});
+await request(b,'/floway/staff-auth/logout',{method:'POST',token:staleToken,body:{}});
 for(const base of [a,b])await request(base,'/floway/staff/catalog/session',{token:staleToken,expected:[401]});
-console.log('PASS formerly valid owner MFA token invalidated by native credential reset');
-const unfinished=(await request(a,'/auth/user/emailpass',{method:'POST',body:{email,password}})).data;
-assert.equal(unfinished.mfa_required,true);
+console.log('PASS formerly valid owner token revoked across workers');
+const unfinished=await requestStaffMail(request,a,'settings-matrix@example.invalid');
 const invalidToken=staff.split('.').map((part,i)=>i===2?(part[0]==='A'?'B':'A')+part.slice(1):part).join('.');
 const matrixDb=new pg.Client({connectionString:process.env.DATABASE_URL});await matrixDb.connect();
 const privateObjectKeys=(await matrixDb.query('select original_key,derivative_key from floway_core.asset where id=any($1::uuid[])',[[upload.id,placeholder.id]])).rows.flatMap(r=>Object.values(r)).filter(Boolean);
@@ -533,7 +520,7 @@ try{
  assert.equal((await request(b,'/admin/products/'+product.id,{token:staff})).data.product.title,product.title);
  assert.deepEqual((await request(b,staffGalleryPath,{token:staff})).data.ids,beforeGallery);
 }finally{matrixS3.destroy();await matrixDb.end()}
-console.log('PASS A-01 native security matrix: owner/second owner/reader/settings/anonymous/incomplete MFA/invalid session/credential-revoked authentic owner on both workers, denied methods, immutable DB and private objects');
+console.log('PASS A-01 native security matrix: owner/second owner/reader/settings/anonymous/unconsumed link/invalid session/revoked authentic owner on both workers, denied methods, immutable DB and private objects');
 console.log('PASS A-01 role-scoped ready derivative preview, linked hidden product and unlinked denial');
 const images=(await request(b,'/floway/images/product/'+product.id)).data;assert.deepEqual(images.ids,[upload.id]);
 const img=await fetch(b+'/floway/images/'+upload.id,{signal:AbortSignal.timeout(15000)});
@@ -730,19 +717,19 @@ try {
   }
 } finally {storefront.kill();}
 
-// A-01: actual owner/reader browser UI with native MFA recovery challenge,
+// A-01: actual owner/reader browser UI with Magic Link reauthentication,
 // live API writes and the same real private image worker, separate evidence.
 const browserDuplicateHandle='floway-'+randomUUID();
 const browserDuplicate=(await admin('/admin/products',{...productBody('draft'),handle:browserDuplicateHandle})).product;
 assert.equal(browserDuplicate.handle,browserDuplicateHandle);
 const m3Worker=spawn('npm',['exec','--','medusa','exec','./src/scripts/asset-worker.ts'],{env:{...process.env,FLOWAY_ASSET_WORKER_MODE:'continuous'},stdio:'inherit',detached:true});
 try{
-  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_OWNER_CODE:staffEnrollment.codes[0],FLOWAY_M3_OWNER_CODES:JSON.stringify(staffEnrollment.codes.slice(1,-2)),FLOWAY_M3_OWNER_TOTP:staffEnrollment.totpSecret,FLOWAY_M3_OTHER_CODE:secondEnrollment.codes[0],FLOWAY_M3_OTHER_CODES:JSON.stringify(secondEnrollment.codes.slice(1,5)),FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_DRAFT_PASSWORD:stalePassword,FLOWAY_M3_DRAFT_CODES:JSON.stringify(staleEnrollment.codes),FLOWAY_M3_DRAFT_TOTP:staleEnrollment.totpSecret,FLOWAY_M3_READER_CODE:readerEnrollment.codes[0],FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
+  const m3Browser=spawn(process.execPath,['tests/m3-browser-probe.mjs'],{env:{...process.env,FLOWAY_M3_DUP_HANDLE:browserDuplicateHandle,FLOWAY_M3_TEST_TOKEN:staff,FLOWAY_M3_OTHER_TOKEN:secondOwner,FLOWAY_M3_CHANNEL:channel.id,FLOWAY_M3_STORE_KEY:key,FLOWAY_M3_REGION:region.id},stdio:'inherit',timeout:540000});
   const code=await new Promise((resolve,reject)=>{m3Browser.once('error',reject);m3Browser.once('close',resolve)});
   assert.equal(code,0,'M3 actual browser probe');
   assert.equal(m3Worker.exitCode,null,'M3 asset worker must remain active');
 }finally{try{process.kill(-m3Worker.pid,'SIGTERM')}catch{}}
-console.log('PASS M3 real admin browser, native MFA, owner CRUD and reader-only interface');
+console.log('PASS M3 real admin browser, Magic Link, owner CRUD and reader-only interface');
 
 // Trigger a real native workflow rejection (duplicate handle) after the
 // guard admits a valid body. The wrapper has no authoritative rollback
@@ -788,5 +775,5 @@ try{
   }
   console.log('PASS M2 BFF fails closed for pending catalog, detail, sitemap and derivative');
 }finally{blockedStorefront.kill();await new Promise(resolve=>{if(blockedStorefront.exitCode!==null)resolve();else blockedStorefront.once('exit',resolve)})}
-await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{ownerCode:staffEnrollment.codes.at(-2),ownerCodes:[staffEnrollment.codes.at(-1)],otherCode:secondEnrollment.codes[2],readerCode:readerEnrollment.codes[1],channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
+await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR,'catalog-recovery-ci.json'),JSON.stringify({pending,productId:product.id,handle:product.handle,title:product.title,key,token:staff,successfulRequest:{path:'/admin/products/'+product.id,version:onceEpoch,key:onceKey,body:onceBody},uncertainRequest:{path:'/admin/products',version:failedEpoch,key:failedKey,body:duplicate},browser:{channel:channel.id,region:region.id,otherToken:secondOwner}}),{mode:0o600,flag:'wx'});
 console.log('PASS actual native workflow failure retained across both HTTP workers; offline recovery required');

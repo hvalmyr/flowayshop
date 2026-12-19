@@ -29,3 +29,7 @@ Native catalog writes are audited with a durable pending record and completion. 
 
 ## Native staff and customer identity candidate
 Set independent MFA_ENCRYPTION_KEY (32+ characters), MEDUSA_FF_CACHING=true and REDIS_URL before Commerce. Native MFA uses shared Redis caching provider (no in-memory fallback) and native Redis locking. Staff password reset event uses the private disposable CI mail spool only; no real delivery configured. Customer accounts use server-owned unique mapping to Medusa customers and reject unrelated native registered identities with the same email. Native customer password and staff public registration paths remain denied. No real data or production.
+
+
+## Staff Magic Link preview (M3 auth delta)
+Run Floway migrations twice before starting. Existing native staff provisioning and role assignments are retained; password login is closed. Disposable CI mail requires CI=true, PAYMENT_MODE=disabled, NODE_ENV!=production and a private FLOWAY_TEST_MAIL_DIR. Open the link field in the staff-link-*.json fixture in the browser, then confirm. Never enable CI fixture mode in production or with real data. Real email provider not configured.
