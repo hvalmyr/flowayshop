@@ -42,3 +42,29 @@ test('catalog epoch read is not a write or settings grant',()=>{
   assert.equal(permitted('settings_manager','GET',path),false);
   for(const role of ['owner','catalog_reader','settings_manager'])assert.equal(permitted(role,'POST',path),false);
 });
+
+test('Yandex SMTP is explicit, loopback-only and disabled in CI/production; fixed verified TLS',async()=>{
+ const {staffSmtpConfig,smtpCurlConfig,smtpMessage}=await import('../src/lib/staff-smtp.ts');
+ const env={FLOWAY_STAFF_SMTP_ENABLED:'1',NODE_ENV:'development',PAYMENT_MODE:'disabled',FLOWAY_STAFF_SMTP_USER:'sender@example.invalid',FLOWAY_STAFF_SMTP_PASSWORD_FILE:'/run/secrets/staff_smtp',FLOWAY_STAFF_LINK_ORIGIN:'http://localhost:9000',ADMIN_CORS:'http://localhost:9000'};
+ const config=staffSmtpConfig(env);assert.ok(config);
+ for(const overrides of [{CI:'true'},{NODE_ENV:'production'},{FLOWAY_STAFF_SMTP_ENABLED:'0'},{FLOWAY_STAFF_LINK_ORIGIN:'https://evil.example.invalid'},{FLOWAY_STAFF_SMTP_PORT:'25'},{FLOWAY_STAFF_SMTP_USER:'a@example.invalid\r\nBcc: other@example.invalid'}])assert.equal(staffSmtpConfig({...env,...overrides}),null);
+ const args=smtpCurlConfig(config,'owner@example.invalid','synthetic-password','/tmp/private/mail.eml');
+ assert.match(args,/smtp:\/\/smtp\.yandex\.ru:587/);assert.match(args,/ssl-reqd/);assert.match(args,/tlsv1\.2/);assert.match(args,/noproxy = "\*"/);assert.doesNotMatch(args,/insecure|verbose/);
+ assert.throws(()=>smtpCurlConfig(config,'owner@example.invalid\r\nRCPT TO: attacker@example.invalid','synthetic-password','/tmp/private/mail.eml'));
+ assert.throws(()=>smtpCurlConfig(config,'owner@example.invalid','bad\nurl = "evil"','/tmp/mail.eml'));
+ const link=config.origin+'/floway/catalog-admin#staff-link='+'a'.repeat(43),mime=smtpMessage(config,'owner@example.invalid',link);
+ assert.match(mime,/To: owner@example.invalid\r\n/);const payload=mime.split('\r\n\r\n')[1];assert.ok(Buffer.from(payload,'base64').toString().includes(link));
+ assert.throws(()=>smtpMessage(config,'owner@example.invalid','https://evil.example.invalid/#staff-link='+'a'.repeat(43)));
+});
+
+test('SMTP rejects a non-private password file before accessing the network',async()=>{
+ const {deliverStaffSmtp}=await import('../src/lib/staff-smtp.ts');
+ const {mkdtemp,writeFile,chmod,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const dir=await mkdtemp(join(tmpdir(),'staff-smtp-fixture-'));
+ try{
+   const passwordFile=join(dir,'password');await writeFile(passwordFile,'synthetic-only');await chmod(passwordFile,0o644);
+   const config={user:'sender@example.invalid',passwordFile,origin:'http://localhost:9000',port:'587'};
+   await assert.rejects(deliverStaffSmtp(config,'owner@example.invalid',config.origin+'/floway/catalog-admin#staff-link='+'a'.repeat(43)),/private/);
+ }finally{await rm(dir,{recursive:true,force:true})}
+});

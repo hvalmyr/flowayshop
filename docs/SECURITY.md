@@ -21,3 +21,17 @@ See M1_REVIEW.md: strict MFA, native reset/recovery, shared Redis challenge cach
 - 15-minute signed Medusa user bearer plus mandatory full-token digest/session existence and live user/identity/active role checks on every privileged request. Presented previous staff session is revoked on exchange; logout revokes cross-worker. Buyer cookie/link tables are separate. Old native JWT, password, TOTP, recovery, registration and refresh endpoints fail closed. Native route and actor allowlist unchanged.
 - Mail remains a private disposable CI spool (staff-link-*.json); no production or actual email delivery. Without approved transport request returns 503. Origin is an exact configured ADMIN_CORS value (fixed 127.0.0.1 alias only for disposable CI localhost fixture); no token in query, no open redirect.
 - New CI and independent HIGH-review required; no inherited acceptance for modified runtime. Historical M1 results unchanged for exact old SHA.
+
+### Owner-authorized Yandex SMTP local preview follow-up
+Real staff-only SMTP is opt-in and disabled in CI or production; payment mode must
+remain disabled. Sender is configured explicitly, from address equals login,
+recipient eligibility still requires the live native identity and active role.
+Fixed smtp.yandex.ru:587 mandatory STARTTLS or :465 implicit TLS, TLS certificate
+verification, exact loopback link origin, no redirects/proxy/.curlrc, no shell or
+secrets in process arguments. Mail app password is read from private mode-0600
+file; MIME content in a temporary private file removed in finally. No PII or
+provider transcript logged. SMTP delivery runs asynchronously after committed
+link issue; 4 concurrent sends per worker, existing shared rate limits, neutral
+public response, failure best-effort deletes link. A process crash/ambiguous
+provider outcome may lose email (request a new link); this is not a production
+durable mail queue. No buyer delivery change or production authorization.

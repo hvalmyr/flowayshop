@@ -6,6 +6,7 @@ import {Modules} from '@medusajs/framework/utils';
 import {digest,fixtureMailEnabled,parseEmail,tokenDigest,rateLimit} from './customer-auth';
 import {flowayDb,rows} from './floway-db';
 import type {StaffRole} from './staff-policy';
+import {deliverStaffSmtp,staffSmtpConfig,smtpMailbox} from './staff-smtp';
 
 export const staffProvider='floway-staff-magic';
 type StaffIdentity={actor_id:string;email:string;auth_identity_id:string};
@@ -46,22 +47,39 @@ export function staffBearer(header:unknown):string|null{
   const match=/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(header);
   return match?.[1]??null;
 }
+// Bound asynchronous delivery without holding a request-scoped container
+// after response completion. Only the already resolved shared DB is captured.
+let smtpInFlight=0;
 export async function issueStaffLink(scope:MedusaContainer,email:string,origin:string){
-  if(!fixtureMailEnabled())throw Error('No approved staff mail transport');
-  const db=flowayDb(scope);
-  if(!await rateLimit(db,'staff-link:global',120)||!await rateLimit(db,'staff-link:'+email,5))return;
-  const who=await identity(scope,email);if(!who)return;
-  const token=randomBytes(32).toString('base64url'),hash=digest(token);
-  await db.raw("insert into floway_core.staff_magic_link(digest,actor_id,email,expires_at) values(?,?,?,now()+interval '10 minutes')",[hash,who.actor_id,email]);
+  const smtp=staffSmtpConfig(process.env),fixture=fixtureMailEnabled()&&process.env.FLOWAY_STAFF_SMTP_ENABLED!=='1';
+  if(!smtp&&!fixture)throw Error('No approved staff mail transport');
+  if(smtp&&(!smtpMailbox(email)||smtpInFlight>=4))return;
+  if(smtp)smtpInFlight++;
+  let detached=false;
   try{
-    // Private disposable fixture, separate from buyer mail. Fragment is not
-    // sent to HTTP servers, and the page requires explicit confirmation.
-    const link=origin+'/floway/catalog-admin#staff-link='+token;
-    await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR!,'staff-link-'+hash+'.json'),JSON.stringify({staffEmail:email,token,link}),{mode:0o600,flag:'wx'});
-  }catch{
-    await db.raw('delete from floway_core.staff_magic_link where digest=?',[hash]);
-    throw Error('Staff mail delivery failed');
-  }
+    const db=flowayDb(scope);
+    if(!await rateLimit(db,'staff-link:global',120)||!await rateLimit(db,'staff-link:'+email,5))return;
+    const who=await identity(scope,email);if(!who)return;
+    const token=randomBytes(32).toString('base64url'),hash=digest(token);
+    await db.raw("insert into floway_core.staff_magic_link(digest,actor_id,email,expires_at) values(?,?,?,now()+interval '10 minutes')",[hash,who.actor_id,email]);
+    const link=(smtp?.origin??origin)+'/floway/catalog-admin#staff-link='+token;
+    if(smtp){
+      detached=true;
+      // SMTP latency/failure cannot distinguish eligible from unknown addresses
+      // via public HTTP. Never log PII, raw links, credentials or curl output.
+      void deliverStaffSmtp(smtp,email,link).catch(async()=>{
+        await db.raw('delete from floway_core.staff_magic_link where digest=?',[hash]);
+        console.warn('FLOWAY_STAFF_SMTP_DELIVERY_FAILED');
+      }).catch(()=>console.warn('FLOWAY_STAFF_SMTP_CLEANUP_FAILED')).finally(()=>{smtpInFlight--;});
+      return;
+    }
+    try{
+      await writeFile(join(process.env.FLOWAY_TEST_MAIL_DIR!,'staff-link-'+hash+'.json'),JSON.stringify({staffEmail:email,token,link}),{mode:0o600,flag:'wx'});
+    }catch{
+      await db.raw('delete from floway_core.staff_magic_link where digest=?',[hash]);
+      throw Error('Staff mail delivery failed');
+    }
+  }finally{if(smtp&&!detached)smtpInFlight--;}
 }
 export async function consumeStaffLink(scope:MedusaContainer,raw:unknown,previous:string|null):Promise<string|null>{
   const hash=tokenDigest(raw);if(!hash)return null;

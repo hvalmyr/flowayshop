@@ -1,6 +1,7 @@
 import type {MedusaRequest,MedusaResponse} from '@medusajs/framework/http';
 import {fixtureMailEnabled,parseEmail,rateLimit} from './customer-auth';
 import {flowayDb} from './floway-db';
+import {staffSmtpConfig} from './staff-smtp';
 import {consumeStaffLink,issueStaffLink,revokeStaffSession,staffBearer} from './staff-magic';
 function prepare(req:MedusaRequest,res:MedusaResponse):string|null{
   res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');
@@ -21,7 +22,15 @@ export async function requestStaffLink(req:MedusaRequest,res:MedusaResponse){
   const origin=prepare(req,res);if(!origin)return;
   const email=parseEmail(body(req).email);
   if(!email){res.status(400).json({message:'Invalid request'});return;}
-  if(!fixtureMailEnabled()){res.status(503).json({message:'Email transport unavailable'});return;}
+  const smtp=staffSmtpConfig(process.env);
+  if(smtp){
+    // Prepare while request scope is live. SMTP runs after preparation and
+    // returns the same neutral response regardless of mailbox eligibility.
+    try{await issueStaffLink(req.scope,email,origin)}
+    catch{console.warn('FLOWAY_STAFF_SMTP_PREPARE_FAILED')}
+    res.status(202).json({message:'If eligible, an email will be sent'});return;
+  }
+  if(!fixtureMailEnabled()||process.env.FLOWAY_STAFF_SMTP_ENABLED==='1'){res.status(503).json({message:'Email transport unavailable'});return;}
   try{await issueStaffLink(req.scope,email,origin);}
   catch{res.status(503).json({message:'Email transport unavailable'});return;}
   res.status(202).json({message:'If eligible, an email will be sent'});

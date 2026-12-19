@@ -33,3 +33,26 @@ Set independent MFA_ENCRYPTION_KEY (32+ characters), MEDUSA_FF_CACHING=true and 
 
 ## Staff Magic Link preview (M3 auth delta)
 Run Floway migrations twice before starting. Existing native staff provisioning and role assignments are retained; password login is closed. Disposable CI mail requires CI=true, PAYMENT_MODE=disabled, NODE_ENV!=production and a private FLOWAY_TEST_MAIL_DIR. Open the link field in the staff-link-*.json fixture in the browser, then confirm. Never enable CI fixture mode in production or with real data. Real email provider not configured.
+
+## Real staff mail — Yandex SMTP (local preview only)
+Owner selected Yandex. The sender mailbox and owner recipient can differ.
+Set FLOWAY_STAFF_SMTP_ENABLED=1, FLOWAY_STAFF_SMTP_USER (full sender address),
+FLOWAY_STAFF_SMTP_PORT=587 (mandatory STARTTLS; 465 implicit TLS also supported),
+FLOWAY_STAFF_LINK_ORIGIN=http://localhost:9000 and FLOWAY_STAFF_SMTP_PASSWORD_FILE
+to a private mode-0600 mounted secret file (absolute path). Use a new Yandex
+mail app password, not the existing school's SMTP secret or main account password.
+Do not place it in Git, CLI arguments, compose YAML, logs, or chat. curl must
+be installed at /usr/bin/curl. Mail uses verified TLS to smtp.yandex.ru only.
+Keep NODE_ENV=development, PAYMENT_MODE=disabled and CI unset. Do not expose
+port 9000 publicly. Mail links must be opened on the same host as the preview.
+
+After a fresh exact candidate is verified, migrate Floway schema before startup.
+Create a native user for the explicitly authorized mailbox using the supported
+Medusa user CLI with a randomly generated, unused local provisioning password.
+Run the operator-only script with FLOWAY_STAFF_PROVISION_EMAIL and
+FLOWAY_STAFF_PROVISION_ROLE=owner (or catalog_reader/settings_manager as approved):
+`npm exec -- medusa exec ./src/scripts/provision-staff-preview.ts`.
+It verifies an existing native identity association and does not change an
+existing role or activate a disabled account. No public registration is added.
+Real SMTP delivery is not proved by synthetic CI. Verify one actual email and
+one-time login manually on the configured preview. Production remains forbidden.

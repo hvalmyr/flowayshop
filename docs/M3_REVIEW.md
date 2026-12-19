@@ -208,3 +208,6 @@ Independent [REJECT 6418978037](https://github.com/hvalmyr/flowayshop/pull/4#pul
 
 ## Staff Magic Link delta (2026-12-19)
 Owner-authorized change supersedes MFA/password/recovery assertions only. A-01 catalog, role matrix, durable encrypted draft recovery, frozen M2 and Swiss Winter retained. Review new schema v7, native JWT/digest and role boundary, all closed native auth endpoints, mail/fragment/expiry/replay/rate/rotation/logout, browser and exact CI. Pending independent review.
+
+
+SMTP follow-up: previous exact Magic Link candidate a4f89f8 passed both Commerce jobs (155587966421/155587978983) including actual browser, expiry, replay, rotation, revocation, neutral response and buyer isolation. New SMTP path is owner-authorized and limited to local development, mandatory TLS and private password file; independent review must cover secret handling, transport failure, eligibility/rate limits, CI isolation and actual email receipt. Original artifact checks and owner visual gate remain open.
